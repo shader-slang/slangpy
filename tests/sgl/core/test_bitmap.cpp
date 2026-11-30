@@ -9,7 +9,9 @@
 #include "sgl/core/thread.h"
 #include "sgl/math/float16.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -140,6 +142,30 @@ void check_equal(const Bitmap& bitmap, const Bitmap& expected)
     CHECK(std::memcmp(bitmap.data(), expected.data(), expected.buffer_size()) == 0);
 }
 
+/// Check that all components differ by at most `tolerance` (relative to values above one).
+void check_close(const Bitmap& bitmap, const Bitmap& expected, double tolerance)
+{
+    REQUIRE(bitmap.width() == expected.width());
+    REQUIRE(bitmap.height() == expected.height());
+    REQUIRE(bitmap.pixel_format() == expected.pixel_format());
+    REQUIRE(bitmap.component_type() == expected.component_type());
+    REQUIRE(bitmap.buffer_size() == expected.buffer_size());
+    const size_t component_size = bitmap.bytes_per_pixel() / bitmap.channel_count();
+    const size_t component_count = bitmap.buffer_size() / component_size;
+    size_t mismatches = 0;
+    double max_error = 0.0;
+    for (size_t i = 0; i < component_count; ++i) {
+        const double a = read_component(bitmap.uint8_data() + i * component_size, bitmap.component_type());
+        const double b = read_component(expected.uint8_data() + i * component_size, expected.component_type());
+        const double error = std::abs(a - b) / std::max(1.0, std::abs(b));
+        max_error = std::max(max_error, error);
+        if (!(error <= tolerance))
+            mismatches++;
+    }
+    CAPTURE(max_error);
+    CHECK(mismatches == 0);
+}
+
 } // namespace
 
 // The following tests run with both EXR readers (OpenEXR and tinyexr).
@@ -178,12 +204,23 @@ TEST_CASE("Bitmap_read_exr_large")
 
 TEST_CASE("Bitmap_read_exr_lossy")
 {
-    // Lossy compressions are compared to the decode of OpenEXR, stored losslessly.
-    for (std::string_view compression : {"pxr24", "b44", "b44a", "dwaa", "dwab"}) {
+    // Lossy compressions are compared to the decode of OpenEXR, stored losslessly. PXR24 and B44 decode with integer
+    // math and match exactly.
+    for (std::string_view compression : {"pxr24", "b44", "b44a"}) {
         CAPTURE(compression);
         check_equal(
             *read_exr(fmt::format("scanline-{}.exr", compression)),
             *read_exr(fmt::format("scanline-{}-ref.exr", compression))
+        );
+    }
+    // DWA decodes with a floating-point inverse DCT, whose rounding depends on the platform and compiler (SIMD paths,
+    // FMA contraction). Allow about two half-float ulps; misplaced chunks or channels differ by far more.
+    for (std::string_view compression : {"dwaa", "dwab"}) {
+        CAPTURE(compression);
+        check_close(
+            *read_exr(fmt::format("scanline-{}.exr", compression)),
+            *read_exr(fmt::format("scanline-{}-ref.exr", compression)),
+            1.0 / 256.0
         );
     }
 }
@@ -260,7 +297,7 @@ TEST_CASE("Bitmap_read_exr_nested")
         thread::blocked_range<uint32_t>(0, count),
         [&](thread::blocked_range<uint32_t> range)
         {
-            for (uint32_t i = range.begin(); i != range.end(); ++i) {
+            for (uint32_t i = *range.begin(); i != *range.end(); ++i) {
                 ref<Bitmap> bitmap;
                 if (i % 2 == 0) {
                     MemoryStream stream(data.data(), data.size());

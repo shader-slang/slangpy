@@ -2122,7 +2122,7 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
         } guard{ctxt};
         exr_decode_pipeline_t& decoder = guard.decoder;
 
-        for (int32_t chunk = range.begin(); chunk != range.end(); ++chunk) {
+        for (int32_t chunk = *range.begin(); chunk != *range.end(); ++chunk) {
             exr_chunk_info_t cinfo;
             int64_t x, y;
             if (tiled) {
