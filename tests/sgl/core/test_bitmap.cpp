@@ -233,6 +233,33 @@ TEST_CASE("Bitmap_read_exr_tiled")
     check_exr_pattern(*read_exr("large-tiled.exr"), 3, Bitmap::ComponentType::float16);
 }
 
+TEST_CASE("Bitmap_read_exr_luminance_chroma")
+{
+    // Full-resolution Y, RY and BY channels are converted to RGB. The fixture encodes RGB = pattern + 0.25 with the
+    // luminance weights of the default (Rec. 709) chromaticities.
+    ref<Bitmap> bitmap = read_exr("luminance-chroma.exr");
+    REQUIRE(bitmap->pixel_format() == Bitmap::PixelFormat::rgb);
+    REQUIRE(bitmap->component_type() == Bitmap::ComponentType::float32);
+    size_t mismatches = 0;
+    double max_error = 0.0;
+    for (const auto& field : *bitmap->pixel_struct()) {
+        CAPTURE(field.name);
+        for (uint32_t y = 0; y < bitmap->height(); ++y) {
+            for (uint32_t x = 0; x < bitmap->width(); ++x) {
+                const uint8_t* p = bitmap->uint8_data() + (size_t(y) * bitmap->width() + x) * bitmap->bytes_per_pixel()
+                    + field.offset;
+                const double expected = exr_pattern(x, y, field.name, Bitmap::ComponentType::float32) + 0.25;
+                const double error = std::abs(read_component(p, Bitmap::ComponentType::float32) - expected);
+                max_error = std::max(max_error, error);
+                if (!(error <= 1e-4))
+                    mismatches++;
+            }
+        }
+    }
+    CAPTURE(max_error);
+    CHECK(mismatches == 0);
+}
+
 TEST_CASE("Bitmap_read_exr_expand_to_rgba")
 {
     // Every decode task sets the alpha of its chunks, including partial chunks and tiles at the edges.
@@ -319,7 +346,27 @@ TEST_CASE("Bitmap_read_exr_file")
     const std::string data = read_file(exr_fixture("scanline-piz.exr"));
     MemoryStream memory(data.data(), data.size());
     const ref<Bitmap> expected = make_ref<Bitmap>(&memory, Bitmap::FileFormat::exr);
+    // Reading leaves the stream at its end, independent of the order in which chunks were read.
+    CHECK(memory.tell() == memory.size());
 
+    SUBCASE("file_stream")
+    {
+        // Read-only file streams that start at the beginning of the file are read by OpenEXRCore from the path.
+        FileStream stream(exr_fixture("scanline-piz.exr"), FileStream::Mode::read);
+        check_equal(Bitmap(&stream, Bitmap::FileFormat::exr), *expected);
+        CHECK(stream.tell() == stream.size());
+    }
+    SUBCASE("writable_file_stream")
+    {
+        // Writable file streams may hold data not yet written to the file, so they are read through the stream.
+        const std::filesystem::path path = testing::get_case_temp_directory() / "writable.exr";
+        std::ofstream(path, std::ios::binary).close();
+        FileStream stream(path, FileStream::Mode::read_write);
+        stream.write(data.data(), data.size());
+        stream.seek(0);
+        check_equal(Bitmap(&stream, Bitmap::FileFormat::exr), *expected);
+        CHECK(stream.tell() == stream.size());
+    }
     SUBCASE("path")
     {
         // Files are read by OpenEXRCore from a UTF-8 path.
@@ -340,6 +387,7 @@ TEST_CASE("Bitmap_read_exr_file")
         FileStream stream(path, FileStream::Mode::read);
         stream.seek(prefix.size());
         check_equal(Bitmap(&stream, Bitmap::FileFormat::exr), *expected);
+        CHECK(stream.tell() == stream.size());
     }
 }
 
