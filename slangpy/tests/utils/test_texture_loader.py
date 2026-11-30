@@ -4,6 +4,8 @@ import pytest
 import numpy as np
 import numpy.typing as npt
 import enum
+import struct
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -293,6 +295,110 @@ def test_expand_luminance_to_rgba(
         scalar = loader.load_texture(source, options={"srgb_mode": spy.SRGBMode.linear})
         assert scalar.format == Format.r8_unorm
         np.testing.assert_array_equal(scalar.to_numpy(), values)
+
+
+DECODE_TO_RGBA_CASES = [
+    ("png", PixelFormat.y, np.uint8),
+    ("png", PixelFormat.ya, np.uint8),
+    ("png", PixelFormat.rgb, np.uint8),
+    ("png", PixelFormat.y, np.uint16),
+    ("png", PixelFormat.ya, np.uint16),
+    ("png", PixelFormat.rgb, np.uint16),
+    ("jpg", PixelFormat.y, np.uint8),
+    ("jpg", PixelFormat.rgb, np.uint8),
+    ("exr", PixelFormat.rgb, np.float16),
+    ("exr", PixelFormat.rgb, np.float32),
+    ("exr", PixelFormat.rgb, np.uint32),
+]
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+@pytest.mark.parametrize("extension,pixel_format,dtype", DECODE_TO_RGBA_CASES)
+def test_decode_to_rgba_matches_conversion(
+    tmp_path: Path,
+    device_type: spy.DeviceType,
+    extension: str,
+    pixel_format: PixelFormat,
+    dtype: Any,
+) -> None:
+    # Files that need RGBA textures are decoded directly to RGBA where the decoder supports it. The result must
+    # equal the plain decode expanded the way Bitmap.convert does: luminance replicated, missing alpha set to one.
+    device = helpers.get_device(type=device_type)
+    channels = {PixelFormat.y: 1, PixelFormat.ya: 2, PixelFormat.rgb: 3}[pixel_format]
+    rng = np.random.default_rng(4)
+    if np.issubdtype(dtype, np.integer):
+        one = np.iinfo(dtype).max
+        data = rng.integers(0, int(one) + 1, (17, 23, channels), dtype=dtype)
+    else:
+        one = dtype(1)
+        data = rng.random((17, 23, channels)).astype(dtype)
+    path = tmp_path / f"image.{extension}"
+    Bitmap(data if channels > 1 else data[:, :, 0], pixel_format=pixel_format).write(path)
+
+    decoded = np.asarray(Bitmap(path)).reshape(17, 23, channels)
+    luminance = decoded[:, :, :1]
+    rgb = np.repeat(luminance, 3, axis=2) if channels < 3 else decoded
+    alpha = decoded[:, :, 1:2] if channels == 2 else np.full((17, 23, 1), one, dtype=decoded.dtype)
+    expected = np.concatenate([rgb, alpha], axis=2)
+
+    loader = TextureLoader(device)
+    options = TextureLoader.Options(
+        {
+            "srgb_mode": spy.SRGBMode.linear,
+            "y_handling": spy.YHandling.expand_to_rgba,
+            # 32-bit integer formats have no normalized variant.
+            "load_as_normalized": dtype != np.uint32,
+        }
+    )
+    for texture in (loader.load_texture(path, options), loader.load_textures([path], options)[0]):
+        if texture.format in (Format.rgb32_float, Format.rgb32_uint):
+            # The device samples RGB 32-bit textures directly; no expansion happens.
+            np.testing.assert_array_equal(texture.to_numpy(), decoded)
+        else:
+            np.testing.assert_array_equal(texture.to_numpy(), expected)
+
+
+def write_untagged_png(path: Path, data: npt.NDArray[np.uint8], color_type: int) -> None:
+    # Bitmap.write adds color metadata, so build a PNG without sRGB, gAMA or iCCP chunks by hand.
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    height, width = data.shape[:2]
+    rows = b"".join(b"\x00" + data[y].tobytes() for y in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+@pytest.mark.parametrize("color_type,channels", [(0, 1), (4, 2), (2, 3)])
+def test_decode_to_rgba_untagged_png_srgb_mode(
+    tmp_path: Path, device_type: spy.DeviceType, color_type: int, channels: int
+) -> None:
+    # Untagged 8-bit RGB is treated as sRGB, luminance is not. Decoding luminance directly to RGBA must not change
+    # that, otherwise automatic sRGB mode would pick an sRGB texture format for it.
+    device = helpers.get_device(type=device_type)
+    data = np.random.default_rng(5).integers(0, 256, (9, 11, channels), dtype=np.uint8)
+    path = tmp_path / "untagged.png"
+    write_untagged_png(path, data, color_type)
+
+    expect_srgb = channels == 3
+    assert Bitmap(path).srgb_gamma == expect_srgb
+
+    options = TextureLoader.Options(
+        {
+            "srgb_mode": spy.SRGBMode.automatic,
+            "y_handling": spy.YHandling.expand_to_rgba,
+            "ya_handling": spy.YAHandling.expand_to_rgba,
+        }
+    )
+    texture = TextureLoader(device).load_texture(path, options)
+    assert texture.format == (Format.rgba8_unorm_srgb if expect_srgb else Format.rgba8_unorm)
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)

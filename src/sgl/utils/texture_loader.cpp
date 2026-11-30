@@ -94,15 +94,20 @@ inline bool has_format_support(Device* device, Format format, FormatSupport requ
  * - \c Options::load_as_normalized
  *   8/16-bit integer bitmap will be determined as normalized resource format.
  *
- * \param bitmap Bitmap to determine format for.
+ * \param pixel_format Pixel format of the bitmap to determine the format for.
+ * \param component_type Component type of the bitmap.
+ * \param srgb_gamma True if the bitmap is sRGB encoded.
  * \param options Texture loading options.
  * \return A pair containing the determined format and flag if the bitmap needs to be converted to RGBA to match the format.
  */
-inline std::pair<Format, bool>
-determine_texture_format(Device* device, const Bitmap* bitmap, const TextureLoader::Options& options)
+inline std::pair<Format, bool> determine_texture_format(
+    Device* device,
+    Bitmap::PixelFormat pixel_format,
+    Bitmap::ComponentType component_type,
+    bool srgb_gamma,
+    const TextureLoader::Options& options
+)
 {
-    SGL_ASSERT(bitmap != nullptr);
-
     using PixelFormat = Bitmap::PixelFormat;
     using ComponentType = Bitmap::ComponentType;
 
@@ -172,8 +177,6 @@ determine_texture_format(Device* device, const Bitmap* bitmap, const TextureLoad
         {make_key(PixelFormat::rgba, ComponentType::float32), Format::rgba32_float},
     };
 
-    ComponentType component_type = bitmap->component_type();
-    PixelFormat pixel_format = bitmap->pixel_format();
     bool convert_to_rgba = false;
     if (pixel_format == PixelFormat::y) {
         if (options.y_handling == YHandling::expand_to_rgba) {
@@ -223,8 +226,7 @@ determine_texture_format(Device* device, const Bitmap* bitmap, const TextureLoad
     }
 
     // Use sRGB format if requested and supported.
-    const bool srgb
-        = options.srgb_mode == SRGBMode::srgb || (options.srgb_mode == SRGBMode::automatic && bitmap->srgb_gamma());
+    const bool srgb = options.srgb_mode == SRGBMode::srgb || (options.srgb_mode == SRGBMode::automatic && srgb_gamma);
     if (srgb && pixel_format == PixelFormat::rgba && component_type == ComponentType::uint8)
         format_flags = FormatFlags::srgb;
 
@@ -336,7 +338,13 @@ inline SourceImage convert_bitmap(Device* device, ref<Bitmap> bitmap, const Text
 {
     using PixelFormat = Bitmap::PixelFormat;
 
-    auto [format, convert_to_rgba] = determine_texture_format(device, bitmap, options);
+    auto [format, convert_to_rgba] = determine_texture_format(
+        device,
+        bitmap->pixel_format(),
+        bitmap->component_type(),
+        bitmap->srgb_gamma(),
+        options
+    );
 
     // Reduce before expanding channels: replicated luminance and the opaque alpha that conversion adds reduce to
     // the same values, so this gives identical results while converting fewer pixels.
@@ -354,14 +362,35 @@ inline SourceImage convert_bitmap(Device* device, ref<Bitmap> bitmap, const Text
     };
 }
 
-inline SourceImage load_source_image(Stream* stream)
+/// Read the image header and return read options that let the decoder produce the pixel layout the texture needs,
+/// so no separate conversion pass is required.
+inline Bitmap::ReadOptions get_bitmap_read_options(
+    Device* device,
+    Stream* stream,
+    Bitmap::FileFormat file_format,
+    const TextureLoader::Options& options
+)
+{
+    if (file_format != Bitmap::FileFormat::png && file_format != Bitmap::FileFormat::jpg
+        && file_format != Bitmap::FileFormat::exr)
+        return {};
+    const size_t position = stream->tell();
+    const Bitmap::Info info = Bitmap::read_info(stream, file_format);
+    stream->seek(position);
+    const bool convert_to_rgba
+        = determine_texture_format(device, info.pixel_format, info.component_type, info.srgb_gamma, options).second;
+    return {.expand_to_rgba = convert_to_rgba};
+}
+
+inline SourceImage load_source_image(Device* device, Stream* stream, const TextureLoader::Options& options)
 {
     SourceImage source_image;
     if (DDSFile::detect_dds_file(stream)) {
         source_image.dds_file = ref(new DDSFile(stream));
         source_image.format = get_format(DXGI_FORMAT(source_image.dds_file->dxgi_format()));
-    } else if (Bitmap::detect_file_format(stream) != Bitmap::FileFormat::unknown) {
-        source_image.bitmap = ref(new Bitmap(stream));
+    } else if (auto file_format = Bitmap::detect_file_format(stream); file_format != Bitmap::FileFormat::unknown) {
+        const Bitmap::ReadOptions read_options = get_bitmap_read_options(device, stream, file_format, options);
+        source_image.bitmap = ref(new Bitmap(stream, file_format, read_options));
     }
     return source_image;
 }
@@ -388,10 +417,11 @@ inline Format apply_dds_srgb_mode(Format format, SRGBMode mode)
     return format;
 }
 
-inline SourceImage load_source_image(const std::filesystem::path& path)
+inline SourceImage
+load_source_image(Device* device, const std::filesystem::path& path, const TextureLoader::Options& options)
 {
     FileStream stream(path, FileStream::Mode::read);
-    return load_source_image(&stream);
+    return load_source_image(device, &stream, options);
 }
 
 inline SourceImage convert_source_image(Device* device, SourceImage source_image, const TextureLoader::Options& options)
@@ -405,7 +435,7 @@ inline SourceImage convert_source_image(Device* device, SourceImage source_image
 
 inline SourceImage load_and_convert_source_image(Device* device, Stream* stream, const TextureLoader::Options& options)
 {
-    return convert_source_image(device, load_source_image(stream), options);
+    return convert_source_image(device, load_source_image(device, stream, options), options);
 }
 
 inline SourceImage
@@ -414,7 +444,7 @@ load_and_convert_source_image(Device* device, const std::filesystem::path& path,
     // Decode and close the file before converting. Conversion may wait on nested pool work (resampling), and the
     // waiting worker runs other queued loads meanwhile; holding the file open would nest one open handle per queued
     // load and can exhaust the open file limit for large batches.
-    return convert_source_image(device, load_source_image(path), options);
+    return convert_source_image(device, load_source_image(device, path, options), options);
 }
 
 inline SourceImage load_and_convert_source_image(

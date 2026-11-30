@@ -175,7 +175,7 @@ SGL_PY_EXPORT(core_bitmap)
                 new (self) Bitmap(path);
             },
             "path"_a,
-            D(Bitmap, Bitmap, 3)
+            D(Bitmap, Bitmap, 4)
         )
         .def_static(
             "load_from_file",
