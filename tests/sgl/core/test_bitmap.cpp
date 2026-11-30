@@ -4,6 +4,8 @@
 #include "sgl/core/bitmap.h"
 #include "sgl/core/memory_stream.h"
 
+#include <filesystem>
+
 using namespace sgl;
 
 TEST_SUITE_BEGIN("bitmap");
@@ -28,6 +30,17 @@ TEST_CASE("Bitmap_read_info")
     stream.truncate(sizeof(prefix) + 2);
     CHECK_THROWS(Bitmap::read_info(&stream));
     CHECK(stream.tell() == sizeof(prefix));
+}
+
+TEST_CASE("Bitmap_unicode_path")
+{
+    // Paths with characters outside the ANSI code page must work on Windows.
+    const std::filesystem::path path
+        = testing::get_case_temp_directory() / std::filesystem::path(u8"\u00e9t\u00e9_\u65e5\u672c.png");
+    Bitmap bitmap(Bitmap::PixelFormat::rgb, Bitmap::ComponentType::uint8, 4, 3);
+    bitmap.clear();
+    bitmap.write(path);
+    CHECK(Bitmap(path).width() == 4);
 }
 
 TEST_SUITE_END();

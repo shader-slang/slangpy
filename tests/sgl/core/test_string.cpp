@@ -2,6 +2,7 @@
 
 #include "testing.h"
 #include "sgl/core/string.h"
+#include "sgl/core/format.h"
 
 using namespace sgl;
 
@@ -18,6 +19,16 @@ TEST_CASE("copy_to_cstr")
     CHECK_EQ(std::string_view(cstr), "this string wil");
 }
 
+TEST_CASE("from_path")
+{
+    // Characters outside the ANSI code page must not throw on Windows.
+    const std::u8string utf8 = u8"\u00e9t\u00e9_\u65e5\u672c/file.txt";
+    const std::filesystem::path path(utf8);
+    const std::string expected(utf8.begin(), utf8.end());
+    CHECK_EQ(string::from_path(path), expected);
+    CHECK_EQ(fmt::format("{}", path), expected);
+}
+
 TEST_CASE("to_upper")
 {
     CHECK_EQ(string::to_upper("hello"), "HELLO");
@@ -32,6 +43,9 @@ TEST_CASE("to_lower")
     CHECK_EQ(string::to_lower("HELLO"), "hello");
     CHECK_EQ(string::to_lower("Hello"), "hello");
     CHECK_EQ(string::to_lower("hElLo"), "hello");
+    // Bytes of UTF-8 sequences are kept.
+    const std::u8string utf8 = u8"A\u00e9\u65e5";
+    CHECK_EQ(string::to_lower(std::string(utf8.begin(), utf8.end())), std::string((const char*)u8"a\u00e9\u65e5"));
 }
 
 TEST_CASE("has_prefix")

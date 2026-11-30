@@ -5,6 +5,7 @@
 #include "sgl/core/error.h"
 #include "sgl/core/format.h"
 #include "sgl/core/glfw.h"
+#include "sgl/core/string.h"
 
 #if SGL_HAS_GLFW
 #include <GLFW/glfw3.h>
@@ -107,7 +108,7 @@ bool has_extension(const std::filesystem::path& path, std::string_view ext)
         pathExt.rbegin(),
         [](char a, char b)
         {
-            return std::tolower(a) == std::tolower(b);
+            return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
         }
     );
 }
@@ -127,7 +128,7 @@ std::string get_extension_from_path(const std::filesystem::path& path)
             ext.begin(),
             [](char c)
             {
-                return (char)std::tolower(c);
+                return (char)std::tolower(static_cast<unsigned char>(c));
             }
         );
     }
@@ -142,7 +143,7 @@ const std::filesystem::path& executable_directory()
 
 const std::string& executable_name()
 {
-    static std::string name{executable_path().filename().string()};
+    static std::string name{string::from_path(executable_path().filename())};
     return name;
 }
 

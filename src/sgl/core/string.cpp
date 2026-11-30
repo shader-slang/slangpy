@@ -16,11 +16,22 @@ void copy_to_cstr(char* dst, size_t dst_len, std::string_view src)
     dst[len] = '\0';
 }
 
+std::string from_path(const std::filesystem::path& path)
+{
+#if SGL_WINDOWS
+    const std::u8string str = path.u8string();
+    return std::string(str.begin(), str.end());
+#else
+    // Paths are stored as UTF-8 strings.
+    return path.native();
+#endif
+}
+
 std::string to_lower(std::string_view str)
 {
     std::string result(str.size(), 0);
     for (size_t i = 0; i < str.size(); ++i)
-        result[i] = char(::tolower(str[i]));
+        result[i] = char(::tolower(static_cast<unsigned char>(str[i])));
     return result;
 }
 
@@ -28,7 +39,7 @@ std::string to_upper(std::string_view str)
 {
     std::string result(str.size(), 0);
     for (size_t i = 0; i < str.size(); ++i)
-        result[i] = char(::toupper(str[i]));
+        result[i] = char(::toupper(static_cast<unsigned char>(str[i])));
     return result;
 }
 

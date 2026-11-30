@@ -125,6 +125,13 @@ namespace sgl {
 
 namespace {
 
+    /// Name of a stream for log and error messages.
+    std::string stream_name(Stream* stream)
+    {
+        auto fs = dynamic_cast<FileStream*>(stream);
+        return fs ? string::from_path(fs->path()) : "<stream>";
+    }
+
     void check_path_write_format(const std::filesystem::path& path, Bitmap::FileFormat format)
     {
         bool is_dds = format == Bitmap::FileFormat::dds;
@@ -299,7 +306,7 @@ void Bitmap::write(Stream* stream, FileFormat format, int quality) const
     log_debug(
         "Writing {} file \"{}\" ({}x{}, {}, {}) ...",
         format,
-        fs ? fs->path().string() : "<stream>",
+        stream_name(stream),
         m_width,
         m_height,
         m_pixel_format,
@@ -896,11 +903,10 @@ void Bitmap::read_stb(Stream* stream, const char* format, bool is_hdr)
 
     rebuild_pixel_struct();
 
-    auto fs = dynamic_cast<FileStream*>(stream);
     log_debug(
         "Reading {} file \"{}\" ({}x{}, {}, {}) ...",
         format,
-        fs ? fs->path().string() : "<stream>",
+        stream_name(stream),
         m_width,
         m_height,
         m_pixel_format,
@@ -1137,10 +1143,9 @@ void Bitmap::read_png(Stream* stream, const ReadOptions& options)
         m_metadata.set_string(text_ptr->key, text_ptr->text);
 #endif
 
-    auto fs = dynamic_cast<FileStream*>(stream);
     log_debug(
         "Reading PNG file \"{}\" ({}x{}, {}, {}) ...",
-        fs ? fs->path().string() : "<stream>",
+        stream_name(stream),
         m_width,
         m_height,
         m_pixel_format,
@@ -1512,10 +1517,9 @@ void Bitmap::read_jpg(Stream* stream, const ReadOptions& options)
 
     rebuild_pixel_struct();
 
-    auto fs = dynamic_cast<FileStream*>(stream);
     log_debug(
         "Reading JPEG file \"{}\" ({}x{}, {}, {}) ...",
-        fs ? fs->path().string() : "<stream>",
+        stream_name(stream),
         m_width,
         m_height,
         m_pixel_format,
@@ -2026,10 +2030,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
         framebuffer.insert(field.name, slice);
     }
 
-    auto fs = dynamic_cast<FileStream*>(stream);
     log_debug(
         "Reading OpenEXR file \"{}\" ({}x{}, {}, {}) ...",
-        fs ? fs->path().string() : "<stream>",
+        stream_name(stream),
         m_width,
         m_height,
         m_pixel_format,
@@ -2415,10 +2418,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     m_srgb_gamma = false;
 
-    auto fs = dynamic_cast<FileStream*>(stream);
     log_debug(
         "Reading OpenEXR file \"{}\" ({}x{}, {}, {}) ...",
-        fs ? fs->path().string() : "<stream>",
+        stream_name(stream),
         m_width,
         m_height,
         m_pixel_format,
