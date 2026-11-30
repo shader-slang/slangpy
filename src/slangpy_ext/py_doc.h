@@ -3746,9 +3746,19 @@ Returns:
 
 static const char *mkd_doc_sgl_Device_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
-static const char *mkd_doc_sgl_Device_load_module = R"doc(Load a slang module by name.)doc";
+static const char *mkd_doc_sgl_Device_load_module =
+R"doc(Load a slang module by name. Returns the existing module if
+load_module already loaded the same name and that module is still
+alive.
 
-static const char *mkd_doc_sgl_Device_load_module_from_source = R"doc(Load a slang module from source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_Device_load_module_from_source =
+R"doc(Load a slang module from source code. Returns the existing module if
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_Device_load_program = R"doc(Load a module and link a shader program in one step.)doc";
 
@@ -9123,7 +9133,8 @@ static const char *mkd_doc_sgl_SlangModule_SlangModule_3 = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangModule_break_strong_reference_to_session =
 R"doc(Unlinks the session reference for modules that are referred to by the
-session to avoid ref loops.
+session to avoid ref loops. The module is no longer returned by later
+loads, so callers always get a module that keeps the session alive.
 
 )doc";
 
@@ -9286,7 +9297,7 @@ static const char *mkd_doc_sgl_SlangSession_class_name = R"doc()doc";
 static const char *mkd_doc_sgl_SlangSession_compose_modules =
 R"doc(Compose multiple modules into a single composed module. The composed
 module provides a unified layout and entry point access across all
-source modules.
+source modules. Unlike loading, every call creates a new module.
 
 )doc";
 
@@ -9300,15 +9311,32 @@ static const char *mkd_doc_sgl_SlangSession_desc = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_device = R"doc()doc";
 
+static const char *mkd_doc_sgl_SlangSession_forget_loaded_module = R"doc()doc";
+
 static const char *mkd_doc_sgl_SlangSession_get_slang_session = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_init = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_link_program = R"doc(Link a program with a set of modules and entry points.)doc";
 
-static const char *mkd_doc_sgl_SlangSession_load_module = R"doc(Load a module by name.)doc";
+static const char *mkd_doc_sgl_SlangSession_load_cached_module =
+R"doc(Return the live module loaded with the same descriptor, or create and
+remember a new one.
 
-static const char *mkd_doc_sgl_SlangSession_load_module_from_source = R"doc(Load a module from string source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_load_module =
+R"doc(Load a module by name. Returns the existing module if load_module
+already loaded the same name and that module is still alive.
+
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_load_module_from_source =
+R"doc(Load a module from string source code. Returns the existing module if
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_SlangSession_load_program =
 R"doc(Load a program from a given module with a set of entry points.
@@ -9324,6 +9352,10 @@ static const char *mkd_doc_sgl_SlangSession_m_data = R"doc(Data pointer contains
 static const char *mkd_doc_sgl_SlangSession_m_desc = R"doc(Descriptor containing all info required to build the session.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_device = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangSession_m_loaded_modules =
+R"doc(Live modules created by load_module and load_module_from_source, by
+module name. Entries are removed when the module is destroyed.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_nvapi_module = R"doc(Global NVAPI module linked to all programs.)doc";
 
@@ -12137,9 +12169,19 @@ static const char *mkd_doc_sgl_lerp = R"doc(Linearly interpolate between a and b
 
 static const char *mkd_doc_sgl_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
-static const char *mkd_doc_sgl_load_module = R"doc(Load a slang module by name.)doc";
+static const char *mkd_doc_sgl_load_module =
+R"doc(Load a slang module by name. Returns the existing module if
+load_module already loaded the same name and that module is still
+alive.
 
-static const char *mkd_doc_sgl_load_module_from_source = R"doc(Load a slang module from source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_load_module_from_source =
+R"doc(Load a slang module from source code. Returns the existing module if
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_load_program = R"doc(Load a module and link a shader program in one step.)doc";
 

@@ -292,9 +292,12 @@ public:
     const SlangSessionDesc& desc() const { return m_desc; }
 
     /// Load a module by name.
+    /// Returns the existing module if load_module already loaded the same name and that module is still alive.
     ref<SlangModule> load_module(std::string_view module_name);
 
     /// Load a module from string source code.
+    /// Returns the existing module if load_module_from_source already loaded the same name, source and path
+    /// and that module is still alive.
     ref<SlangModule> load_module_from_source(
         std::string_view module_name,
         std::string_view source,
@@ -303,6 +306,7 @@ public:
 
     /// Compose multiple modules into a single composed module.
     /// The composed module provides a unified layout and entry point access across all source modules.
+    /// Unlike loading, every call creates a new module.
     ref<SlangModule> compose_modules(
         std::string_view name,
         std::vector<ref<SlangModule>> modules,
@@ -338,6 +342,7 @@ public:
     void _unregister_program(ShaderProgram* program);
     void _register_module(SlangModule* module);
     void _unregister_module(SlangModule* module);
+    void _forget_loaded_module(SlangModule* module);
 
     // Internal access to the built session data.
     ref<SlangSessionData> _data() { return m_data; }
@@ -361,6 +366,10 @@ private:
     /// Note: this is a vector, as order of creation matters.
     std::vector<SlangModule*> m_registered_modules;
 
+    /// Live modules created by load_module and load_module_from_source, by module name.
+    /// Entries are removed when the module is destroyed.
+    std::map<std::string, SlangModule*, std::less<>> m_loaded_modules;
+
     /// All created sgl programs (via link_program)
     std::set<ShaderProgram*> m_registered_programs;
 
@@ -370,6 +379,9 @@ private:
 
     /// Helper to create a module, updating cache afterwards.
     ref<SlangModule> create_module(SlangModuleDesc desc);
+
+    /// Return the live module loaded with the same descriptor, or create and remember a new one.
+    ref<SlangModule> load_cached_module(SlangModuleDesc desc);
 
     friend class Device;
 };
@@ -487,7 +499,8 @@ public:
     std::string to_string() const override;
 
     /// Unlinks the session reference for modules that are referred to by the session to avoid ref loops.
-    void break_strong_reference_to_session() { m_session.break_strong_reference(); }
+    /// The module is no longer returned by later loads, so callers always get a module that keeps the session alive.
+    void break_strong_reference_to_session();
 
 
     void _register_entry_point(SlangEntryPoint* entry_point) const;
