@@ -737,6 +737,11 @@ void SlangSession::_unregister_module(SlangModule* module)
     SGL_ASSERT(existing != m_registered_modules.end());
     m_registered_modules.erase(existing);
 
+    _forget_loaded_module(module);
+}
+
+void SlangSession::_forget_loaded_module(SlangModule* module)
+{
     // Only drop the cache entry if it refers to this module and not a newer one loaded under the same name.
     if (auto it = m_loaded_modules.find(module->desc().module_name);
         it != m_loaded_modules.end() && it->second == module)
@@ -917,6 +922,13 @@ SlangModule::~SlangModule()
 {
     m_cached_layout.reset();
     m_session->_unregister_module(this);
+}
+
+void SlangModule::break_strong_reference_to_session()
+{
+    // A module without a strong session reference must not be handed out to other callers of load_module.
+    m_session->_forget_loaded_module(this);
+    m_session.break_strong_reference();
 }
 
 void SlangModule::load(SlangSessionBuild& build_data) const

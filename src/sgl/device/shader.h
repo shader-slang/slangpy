@@ -341,6 +341,7 @@ public:
     void _unregister_program(ShaderProgram* program);
     void _register_module(SlangModule* module);
     void _unregister_module(SlangModule* module);
+    void _forget_loaded_module(SlangModule* module);
 
     // Internal access to the built session data.
     ref<SlangSessionData> _data() { return m_data; }
@@ -497,7 +498,8 @@ public:
     std::string to_string() const override;
 
     /// Unlinks the session reference for modules that are referred to by the session to avoid ref loops.
-    void break_strong_reference_to_session() { m_session.break_strong_reference(); }
+    /// The module is no longer returned by later loads, so callers always get a module that keeps the session alive.
+    void break_strong_reference_to_session();
 
 
     void _register_entry_point(SlangEntryPoint* entry_point) const;

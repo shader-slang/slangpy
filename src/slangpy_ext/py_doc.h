@@ -9131,7 +9131,8 @@ static const char *mkd_doc_sgl_SlangModule_SlangModule_3 = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangModule_break_strong_reference_to_session =
 R"doc(Unlinks the session reference for modules that are referred to by the
-session to avoid ref loops.
+session to avoid ref loops. The module is no longer returned by later
+loads, so callers always get a module that keeps the session alive.
 
 )doc";
 
@@ -9307,6 +9308,8 @@ static const char *mkd_doc_sgl_SlangSession_data = R"doc()doc";
 static const char *mkd_doc_sgl_SlangSession_desc = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_device = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangSession_forget_loaded_module = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_get_slang_session = R"doc()doc";
 
