@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include "testing.h"
+#include "sgl/core/config.h"
 #include "sgl/core/bitmap.h"
 #include "sgl/core/memory_stream.h"
+#include "sgl/core/file_stream.h"
+#include "sgl/core/platform.h"
+#include "sgl/core/thread.h"
+#include "sgl/math/float16.h"
 
+#include <atomic>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <thread>
 
 using namespace sgl;
 
@@ -41,6 +54,265 @@ TEST_CASE("Bitmap_unicode_path")
     bitmap.clear();
     bitmap.write(path);
     CHECK(Bitmap(path).width() == 4);
+}
+
+namespace {
+
+/// EXR fixtures, see data/test_images/exr/README.md.
+std::filesystem::path exr_fixture(std::string_view name)
+{
+    return platform::project_directory() / "data" / "test_images" / "exr" / name;
+}
+
+std::string read_file(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    REQUIRE(file.good());
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+ref<Bitmap> read_exr(std::string_view name, const Bitmap::ReadOptions& options = {})
+{
+    FileStream stream(exr_fixture(name), FileStream::Mode::read);
+    return make_ref<Bitmap>(&stream, Bitmap::FileFormat::exr, options);
+}
+
+/// Pattern value of the fixtures, matching pattern() in data/test_images/exr/generate.py.
+double exr_pattern(uint32_t x, uint32_t y, std::string_view channel, Bitmap::ComponentType type)
+{
+    const uint32_t channel_index = channel == "G" ? 1 : channel == "B" ? 2 : channel == "A" ? 3 : 0;
+    const uint32_t row_hash = (y * 2654435761u) >> 23;
+    const uint32_t v = (x + row_hash + channel_index * 31) & 511;
+    return type == Bitmap::ComponentType::uint32 ? double(v * 65537u) : double(v) / 128.0;
+}
+
+double read_component(const uint8_t* p, Bitmap::ComponentType type)
+{
+    switch (type) {
+    case Bitmap::ComponentType::float16: {
+        uint16_t bits;
+        std::memcpy(&bits, p, sizeof(bits));
+        return math::float16_to_float32(bits);
+    }
+    case Bitmap::ComponentType::float32: {
+        float value;
+        std::memcpy(&value, p, sizeof(value));
+        return value;
+    }
+    case Bitmap::ComponentType::uint32: {
+        uint32_t value;
+        std::memcpy(&value, p, sizeof(value));
+        return value;
+    }
+    default:
+        FAIL("unexpected component type");
+        return 0.0;
+    }
+}
+
+/// Check that every channel of a lossless fixture holds the pattern.
+void check_exr_pattern(const Bitmap& bitmap, size_t channel_count, Bitmap::ComponentType component_type)
+{
+    REQUIRE(bitmap.channel_count() == channel_count);
+    REQUIRE(bitmap.component_type() == component_type);
+    size_t mismatches = 0;
+    for (const auto& field : *bitmap.pixel_struct()) {
+        CAPTURE(field.name);
+        for (uint32_t y = 0; y < bitmap.height(); ++y) {
+            for (uint32_t x = 0; x < bitmap.width(); ++x) {
+                const uint8_t* p
+                    = bitmap.uint8_data() + (size_t(y) * bitmap.width() + x) * bitmap.bytes_per_pixel() + field.offset;
+                if (read_component(p, component_type) != exr_pattern(x, y, field.name, component_type))
+                    mismatches++;
+            }
+        }
+    }
+    CHECK(mismatches == 0);
+}
+
+void check_equal(const Bitmap& bitmap, const Bitmap& expected)
+{
+    REQUIRE(bitmap.width() == expected.width());
+    REQUIRE(bitmap.height() == expected.height());
+    REQUIRE(bitmap.pixel_format() == expected.pixel_format());
+    REQUIRE(bitmap.component_type() == expected.component_type());
+    REQUIRE(bitmap.buffer_size() == expected.buffer_size());
+    CHECK(std::memcmp(bitmap.data(), expected.data(), expected.buffer_size()) == 0);
+}
+
+} // namespace
+
+// The following tests run with both EXR readers (OpenEXR and tinyexr).
+
+TEST_CASE("Bitmap_read_exr_scanline")
+{
+    // Every lossless compression, with partial chunks at the bottom and a data window that does not start at the
+    // origin.
+    for (std::string_view compression : {"none", "rle", "zips", "zip", "piz"}) {
+        CAPTURE(compression);
+        ref<Bitmap> bitmap = read_exr(fmt::format("scanline-{}.exr", compression));
+        CHECK(bitmap->width() == 123);
+        CHECK(bitmap->height() == 75);
+        check_exr_pattern(*bitmap, 4, Bitmap::ComponentType::float16);
+    }
+}
+
+TEST_CASE("Bitmap_read_exr_channel_types")
+{
+    check_exr_pattern(*read_exr("float-rgb.exr"), 3, Bitmap::ComponentType::float32);
+    check_exr_pattern(*read_exr("uint-rgb.exr"), 3, Bitmap::ComponentType::uint32);
+    check_exr_pattern(*read_exr("uint-y.exr"), 1, Bitmap::ComponentType::uint32);
+    // Channels are read with the type of the first channel (A, half).
+    check_exr_pattern(*read_exr("mixed-types.exr"), 4, Bitmap::ComponentType::float16);
+}
+
+TEST_CASE("Bitmap_read_exr_large")
+{
+    // More chunks than one decode task holds.
+    check_exr_pattern(*read_exr("large-scanline.exr"), 3, Bitmap::ComponentType::float16);
+}
+
+#if SGL_HAS_OPENEXR
+
+// The following tests use features that only the OpenEXR reader supports.
+
+TEST_CASE("Bitmap_read_exr_lossy")
+{
+    // Lossy compressions are compared to the decode of OpenEXR, stored losslessly.
+    for (std::string_view compression : {"pxr24", "b44", "b44a", "dwaa", "dwab"}) {
+        CAPTURE(compression);
+        check_equal(
+            *read_exr(fmt::format("scanline-{}.exr", compression)),
+            *read_exr(fmt::format("scanline-{}-ref.exr", compression))
+        );
+    }
+}
+
+TEST_CASE("Bitmap_read_exr_tiled")
+{
+    check_exr_pattern(*read_exr("tiled-zip.exr"), 3, Bitmap::ComponentType::float16);
+    check_exr_pattern(*read_exr("tiled-piz.exr"), 4, Bitmap::ComponentType::float16);
+    // More tiles than one decode task holds.
+    check_exr_pattern(*read_exr("large-tiled.exr"), 3, Bitmap::ComponentType::float16);
+}
+
+TEST_CASE("Bitmap_read_exr_expand_to_rgba")
+{
+    // Every decode task sets the alpha of its chunks, including partial chunks and tiles at the edges.
+    for (const char* name : {"large-scanline.exr", "large-tiled.exr", "float-rgb.exr", "uint-rgb.exr"}) {
+        CAPTURE(name);
+        ref<Bitmap> rgb = read_exr(name);
+        ref<Bitmap> rgba = read_exr(name, {.expand_to_rgba = true});
+        REQUIRE(rgb->pixel_format() == Bitmap::PixelFormat::rgb);
+        REQUIRE(rgba->pixel_format() == Bitmap::PixelFormat::rgba);
+        REQUIRE(rgba->component_type() == rgb->component_type());
+        REQUIRE(rgba->width() == rgb->width());
+        REQUIRE(rgba->height() == rgb->height());
+
+        const size_t size = rgb->bytes_per_pixel() / 3;
+        uint8_t one[4];
+        if (rgb->component_type() == Bitmap::ComponentType::float16) {
+            const uint16_t value = math::float32_to_float16(1.f);
+            std::memcpy(one, &value, sizeof(value));
+        } else if (rgb->component_type() == Bitmap::ComponentType::float32) {
+            const float value = 1.f;
+            std::memcpy(one, &value, sizeof(value));
+        } else {
+            const uint32_t value = std::numeric_limits<uint32_t>::max();
+            std::memcpy(one, &value, sizeof(value));
+        }
+        bool equal = true;
+        for (size_t i = 0; i < rgb->pixel_count() && equal; ++i) {
+            const uint8_t* src = rgb->uint8_data() + i * 3 * size;
+            const uint8_t* dst = rgba->uint8_data() + i * 4 * size;
+            equal = std::memcmp(src, dst, 3 * size) == 0 && std::memcmp(dst + 3 * size, one, size) == 0;
+        }
+        CHECK(equal);
+    }
+}
+
+#else // SGL_HAS_OPENEXR
+
+TEST_CASE("Bitmap_read_exr_unsupported")
+{
+    // tinyexr does not support tiled images and lossy compressions; reading them must fail cleanly.
+    for (std::string_view name : {"tiled-zip.exr", "large-tiled.exr", "scanline-b44.exr", "scanline-dwab.exr"}) {
+        CAPTURE(name);
+        CHECK_THROWS(read_exr(name));
+    }
+}
+
+#endif // SGL_HAS_OPENEXR
+
+// The following tests run with both EXR readers.
+
+TEST_CASE("Bitmap_read_exr_nested")
+{
+    // Read EXRs on every pool worker at once, from memory and from a file. Each read waits for its own decode tasks
+    // (two per image) on the same pool.
+    const std::filesystem::path path = exr_fixture("large-scanline.exr");
+    const std::string data = read_file(path);
+    const ref<Bitmap> expected = read_exr("large-scanline.exr");
+
+    const uint32_t count = 4 * std::max(1u, std::thread::hardware_concurrency());
+    std::atomic<uint32_t> failures{0};
+    thread::parallel_for(
+        thread::blocked_range<uint32_t>(0, count),
+        [&](thread::blocked_range<uint32_t> range)
+        {
+            for (uint32_t i = range.begin(); i != range.end(); ++i) {
+                ref<Bitmap> bitmap;
+                if (i % 2 == 0) {
+                    MemoryStream stream(data.data(), data.size());
+                    bitmap = make_ref<Bitmap>(&stream, Bitmap::FileFormat::exr);
+                } else {
+                    bitmap = make_ref<Bitmap>(path, Bitmap::FileFormat::exr);
+                }
+                if (bitmap->buffer_size() != expected->buffer_size()
+                    || std::memcmp(bitmap->data(), expected->data(), expected->buffer_size()) != 0)
+                    failures++;
+            }
+        }
+    );
+    CHECK(failures == 0);
+}
+
+TEST_CASE("Bitmap_read_exr_file")
+{
+    const std::string data = read_file(exr_fixture("scanline-piz.exr"));
+    MemoryStream memory(data.data(), data.size());
+    const ref<Bitmap> expected = make_ref<Bitmap>(&memory, Bitmap::FileFormat::exr);
+
+    SUBCASE("path")
+    {
+        // Files are read by OpenEXRCore from a UTF-8 path.
+        const std::filesystem::path path = testing::get_case_temp_directory() / u8"\u00e9t\u00e9_\u65e5\u672c.exr";
+        std::filesystem::copy_file(exr_fixture("scanline-piz.exr"), path);
+        check_equal(Bitmap(path), *expected);
+    }
+    SUBCASE("stream_offset")
+    {
+        // Files that do not start at the beginning of the stream are read through the stream.
+        const std::filesystem::path path = testing::get_case_temp_directory() / "offset.exr";
+        const std::string prefix = "prefix--";
+        {
+            std::ofstream file(path, std::ios::binary);
+            file.write(prefix.data(), std::streamsize(prefix.size()));
+            file.write(data.data(), std::streamsize(data.size()));
+        }
+        FileStream stream(path, FileStream::Mode::read);
+        stream.seek(prefix.size());
+        check_equal(Bitmap(&stream, Bitmap::FileFormat::exr), *expected);
+    }
+}
+
+TEST_CASE("Bitmap_read_exr_errors")
+{
+    // Truncated pixel data.
+    const std::string data = read_file(exr_fixture("large-scanline.exr"));
+    const std::string truncated = data.substr(0, data.size() / 2);
+    MemoryStream stream(truncated.data(), truncated.size());
+    CHECK_THROWS(Bitmap(&stream, Bitmap::FileFormat::exr));
 }
 
 TEST_SUITE_END();
