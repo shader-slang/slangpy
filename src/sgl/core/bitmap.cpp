@@ -1694,8 +1694,10 @@ void Bitmap::write_hdr(Stream* stream) const
 
 namespace {
     namespace exr_channels {
-        enum { unknown, R, G, B, X, Y, Z, A, RY, BY, CLASS_COUNT };
-    }
+        // Channels sort in this order. A follows RY and BY, so Y/RY/BY/A images sort as Y, RY, BY, A and convert to
+        // R, G, B, A.
+        enum { unknown, R, G, B, X, Y, Z, RY, BY, A, CLASS_COUNT };
+    } // namespace exr_channels
 } // namespace
 
 // Classification scheme for color channels.
@@ -1941,8 +1943,15 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
     // Read files opened read-only that start at the beginning with OpenEXRCore's file implementation (pread /
     // ReadFile on its own handle, UTF-8 path). Chunk reads then run concurrently without a lock and avoid std::fstream,
     // which took about a third of the CPU time of reading PIZ images through the stream. Writable streams may hold
-    // unflushed data, so they are always read through the stream.
-    const bool read_by_path = fs && fs->mode() == FileStream::Mode::read && input.offset == 0;
+    // unflushed data, so they are always read through the stream. If the file at the path no longer has the size of
+    // the open file (replaced since the stream was opened), the stream is read as well. A replacement of the same
+    // size is not detected; std::fstream offers no handle to compare file identities.
+    bool read_by_path = fs && fs->mode() == FileStream::Mode::read && input.offset == 0;
+    if (read_by_path) {
+        std::error_code ec;
+        const auto file_size = std::filesystem::file_size(fs->path(), ec);
+        read_by_path = !ec && file_size == input.size;
+    }
     if (!read_by_path) {
         init.read_fn = &EXRCoreInput::read;
         init.size_fn = &EXRCoreInput::query_size;
@@ -2108,6 +2117,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
     }
     const size_t alpha_offset = add_alpha ? pixel_struct->field("A").offset : 0;
 
+    // End of the decoded chunk data, relative to input.offset.
+    std::atomic<uint64_t> data_end{0};
+
     auto decode_chunks = [&](thread::blocked_range<int32_t> range)
     {
         struct DecoderGuard {
@@ -2141,6 +2153,10 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
                 x = int64_t(cinfo.start_x) - data_window.min.x;
                 y = int64_t(cinfo.start_y) - data_window.min.y;
             }
+
+            const uint64_t chunk_end = cinfo.data_offset + cinfo.packed_size;
+            uint64_t end = data_end.load(std::memory_order_relaxed);
+            while (end < chunk_end && !data_end.compare_exchange_weak(end, chunk_end, std::memory_order_relaxed)) { }
 
             if (!guard.initialized) {
                 input.check(exr_decoding_initialize(ctxt, part, &cinfo, &decoder), "exr_decoding_initialize");
@@ -2177,8 +2193,18 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
     };
     thread::parallel_for(thread::blocked_range<int32_t>(0, chunk_count, chunks_per_task), std::move(decode_chunks));
 
-    // Leave the stream at the end of the image data, independent of the order in which chunks were read.
-    stream->seek(input.offset + input.size);
+    // Leave the stream at the end of the image data, independent of the order in which chunks were read, so data
+    // following the image can be read. If chunks were not decoded (other mip levels or parts), the end of the image is
+    // not known and the stream is left at its end.
+    int part_count = 0;
+    int32_t part_chunk_count = 0;
+    input.check(exr_get_count(ctxt, &part_count), "exr_get_count");
+    input.check(exr_get_chunk_count(ctxt, part, &part_chunk_count), "exr_get_chunk_count");
+    const uint64_t end = data_end.load();
+    if (part_count == 1 && part_chunk_count == chunk_count && end > 0 && end <= input.size)
+        stream->seek(input.offset + size_t(end));
+    else
+        stream->seek(input.offset + input.size);
 
 #if 0
     for (auto& buf : resample_buffers) {

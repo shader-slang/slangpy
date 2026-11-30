@@ -235,29 +235,44 @@ TEST_CASE("Bitmap_read_exr_tiled")
 
 TEST_CASE("Bitmap_read_exr_luminance_chroma")
 {
-    // Full-resolution Y, RY and BY channels are converted to RGB. The fixture encodes RGB = pattern + 0.25 with the
-    // luminance weights of the default (Rec. 709) chromaticities.
-    ref<Bitmap> bitmap = read_exr("luminance-chroma.exr");
-    REQUIRE(bitmap->pixel_format() == Bitmap::PixelFormat::rgb);
-    REQUIRE(bitmap->component_type() == Bitmap::ComponentType::float32);
-    size_t mismatches = 0;
-    double max_error = 0.0;
-    for (const auto& field : *bitmap->pixel_struct()) {
-        CAPTURE(field.name);
-        for (uint32_t y = 0; y < bitmap->height(); ++y) {
-            for (uint32_t x = 0; x < bitmap->width(); ++x) {
-                const uint8_t* p = bitmap->uint8_data() + (size_t(y) * bitmap->width() + x) * bitmap->bytes_per_pixel()
-                    + field.offset;
-                const double expected = exr_pattern(x, y, field.name, Bitmap::ComponentType::float32) + 0.25;
-                const double error = std::abs(read_component(p, Bitmap::ComponentType::float32) - expected);
-                max_error = std::max(max_error, error);
-                if (!(error <= 1e-4))
-                    mismatches++;
+    // Full-resolution Y, RY and BY channels are converted to RGB. The fixtures encode RGB = pattern + 0.25 with the
+    // luminance weights of the default (Rec. 709) chromaticities; alpha holds the pattern and is kept.
+    struct Case {
+        std::string_view name;
+        Bitmap::PixelFormat pixel_format;
+        std::vector<std::string> channels;
+    };
+    const Case cases[] = {
+        {"luminance-chroma.exr", Bitmap::PixelFormat::rgb, {"R", "G", "B"}},
+        {"luminance-chroma-alpha.exr", Bitmap::PixelFormat::rgba, {"R", "G", "B", "A"}},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.name);
+        ref<Bitmap> bitmap = read_exr(c.name);
+        REQUIRE(bitmap->pixel_format() == c.pixel_format);
+        REQUIRE(bitmap->component_type() == Bitmap::ComponentType::float32);
+        REQUIRE(bitmap->channel_count() == c.channels.size());
+        for (size_t i = 0; i < c.channels.size(); ++i)
+            CHECK(bitmap->pixel_struct()->operator[](i).name == c.channels[i]);
+        size_t mismatches = 0;
+        double max_error = 0.0;
+        for (const auto& field : *bitmap->pixel_struct()) {
+            const double offset = field.name == "A" ? 0.0 : 0.25;
+            for (uint32_t y = 0; y < bitmap->height(); ++y) {
+                for (uint32_t x = 0; x < bitmap->width(); ++x) {
+                    const uint8_t* p = bitmap->uint8_data()
+                        + (size_t(y) * bitmap->width() + x) * bitmap->bytes_per_pixel() + field.offset;
+                    const double expected = exr_pattern(x, y, field.name, Bitmap::ComponentType::float32) + offset;
+                    const double error = std::abs(read_component(p, Bitmap::ComponentType::float32) - expected);
+                    max_error = std::max(max_error, error);
+                    if (!(error <= 1e-4))
+                        mismatches++;
+                }
             }
         }
+        CAPTURE(max_error);
+        CHECK(mismatches == 0);
     }
-    CAPTURE(max_error);
-    CHECK(mismatches == 0);
 }
 
 TEST_CASE("Bitmap_read_exr_expand_to_rgba")
@@ -379,15 +394,43 @@ TEST_CASE("Bitmap_read_exr_file")
         // Files that do not start at the beginning of the stream are read through the stream.
         const std::filesystem::path path = testing::get_case_temp_directory() / "offset.exr";
         const std::string prefix = "prefix--";
+        const std::string suffix = "--suffix";
         {
             std::ofstream file(path, std::ios::binary);
             file.write(prefix.data(), std::streamsize(prefix.size()));
             file.write(data.data(), std::streamsize(data.size()));
+            file.write(suffix.data(), std::streamsize(suffix.size()));
         }
         FileStream stream(path, FileStream::Mode::read);
         stream.seek(prefix.size());
         check_equal(Bitmap(&stream, Bitmap::FileFormat::exr), *expected);
+#if SGL_HAS_OPENEXR
+        // The stream is left at the end of the image data, so data following the image can be read.
+        REQUIRE(stream.tell() == prefix.size() + data.size());
+        std::string trailer(suffix.size(), '\0');
+        stream.read(trailer.data(), trailer.size());
+        CHECK(trailer == suffix);
+#else
+        // tinyexr reads the rest of the stream.
         CHECK(stream.tell() == stream.size());
+#endif
+    }
+    SUBCASE("replaced_file")
+    {
+        // A file replaced after its stream was opened is still read from the stream. Replacing an open file fails on
+        // Windows, where the subcase is skipped.
+        const std::filesystem::path path = testing::get_case_temp_directory() / "replaced.exr";
+        const std::filesystem::path replacement = testing::get_case_temp_directory() / "replacement.exr";
+        std::filesystem::copy_file(exr_fixture("scanline-piz.exr"), path);
+        std::filesystem::copy_file(exr_fixture("large-scanline.exr"), replacement);
+        FileStream stream(path, FileStream::Mode::read);
+        std::error_code ec;
+        std::filesystem::rename(replacement, path, ec);
+        if (ec) {
+            MESSAGE("Skipped, cannot replace an open file: " << ec.message());
+        } else {
+            check_equal(Bitmap(&stream, Bitmap::FileFormat::exr), *expected);
+        }
     }
 }
 
