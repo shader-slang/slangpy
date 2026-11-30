@@ -982,6 +982,9 @@ static Bitmap::Info read_png_header(png_structp png_ptr, png_infop info_ptr, boo
         &filter_type
     );
 
+    // Luminance images stay linear by default, also when expanded to RGB below.
+    const bool gray_source = color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA;
+
     // Expand 1-, 2- and 4-bit grayscale.
     if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8)
         png_set_expand_gray_1_2_4_to_8(png_ptr);
@@ -1002,7 +1005,7 @@ static Bitmap::Info read_png_header(png_structp png_ptr, png_infop info_ptr, boo
 
     // Replicate luminance to RGB and add an opaque alpha channel to images without one.
     if (expand_to_rgba) {
-        if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
+        if (gray_source)
             png_set_gray_to_rgb(png_ptr);
         png_set_add_alpha(png_ptr, bit_depth == 16 ? 0xffff : 0xff, PNG_FILLER_AFTER);
     }
@@ -1066,7 +1069,7 @@ static Bitmap::Info read_png_header(png_structp png_ptr, png_infop info_ptr, boo
         // PNG records gamma * 100000; allow rounding of the sRGB 1/2.2 approximation.
         info.srgb_gamma = gamma >= 45454 && gamma <= 45455;
     else
-        info.srgb_gamma = info.component_type == Bitmap::ComponentType::uint8
+        info.srgb_gamma = !gray_source && info.component_type == Bitmap::ComponentType::uint8
             && (info.pixel_format == Bitmap::PixelFormat::rgb || info.pixel_format == Bitmap::PixelFormat::rgba);
     return info;
 }

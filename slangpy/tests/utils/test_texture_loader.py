@@ -4,6 +4,8 @@ import pytest
 import numpy as np
 import numpy.typing as npt
 import enum
+import struct
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -354,6 +356,49 @@ def test_decode_to_rgba_matches_conversion(
             np.testing.assert_array_equal(texture.to_numpy(), decoded)
         else:
             np.testing.assert_array_equal(texture.to_numpy(), expected)
+
+
+def write_untagged_png(path: Path, data: npt.NDArray[np.uint8], color_type: int) -> None:
+    # Bitmap.write adds color metadata, so build a PNG without sRGB, gAMA or iCCP chunks by hand.
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    height, width = data.shape[:2]
+    rows = b"".join(b"\x00" + data[y].tobytes() for y in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+@pytest.mark.parametrize("color_type,channels", [(0, 1), (4, 2), (2, 3)])
+def test_decode_to_rgba_untagged_png_srgb_mode(
+    tmp_path: Path, device_type: spy.DeviceType, color_type: int, channels: int
+) -> None:
+    # Untagged 8-bit RGB is treated as sRGB, luminance is not. Decoding luminance directly to RGBA must not change
+    # that, otherwise automatic sRGB mode would pick an sRGB texture format for it.
+    device = helpers.get_device(type=device_type)
+    data = np.random.default_rng(5).integers(0, 256, (9, 11, channels), dtype=np.uint8)
+    path = tmp_path / "untagged.png"
+    write_untagged_png(path, data, color_type)
+
+    expect_srgb = channels == 3
+    assert Bitmap(path).srgb_gamma == expect_srgb
+
+    options = TextureLoader.Options(
+        {
+            "srgb_mode": spy.SRGBMode.automatic,
+            "y_handling": spy.YHandling.expand_to_rgba,
+            "ya_handling": spy.YAHandling.expand_to_rgba,
+        }
+    )
+    texture = TextureLoader(device).load_texture(path, options)
+    assert texture.format == (Format.rgba8_unorm_srgb if expect_srgb else Format.rgba8_unorm)
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
