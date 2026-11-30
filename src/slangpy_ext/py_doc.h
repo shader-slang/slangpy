@@ -3746,9 +3746,17 @@ Returns:
 
 static const char *mkd_doc_sgl_Device_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
-static const char *mkd_doc_sgl_Device_load_module = R"doc(Load a slang module by name.)doc";
+static const char *mkd_doc_sgl_Device_load_module =
+R"doc(Load a slang module by name. Returns the existing module if one loaded
+under the same name is still alive.
 
-static const char *mkd_doc_sgl_Device_load_module_from_source = R"doc(Load a slang module from source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_Device_load_module_from_source =
+R"doc(Load a slang module from source code. Returns the existing module if
+one with the same name, source and path is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_Device_load_program = R"doc(Load a module and link a shader program in one step.)doc";
 
@@ -9286,7 +9294,7 @@ static const char *mkd_doc_sgl_SlangSession_class_name = R"doc()doc";
 static const char *mkd_doc_sgl_SlangSession_compose_modules =
 R"doc(Compose multiple modules into a single composed module. The composed
 module provides a unified layout and entry point access across all
-source modules.
+source modules. Unlike loading, every call creates a new module.
 
 )doc";
 
@@ -9306,7 +9314,17 @@ static const char *mkd_doc_sgl_SlangSession_init = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_link_program = R"doc(Link a program with a set of modules and entry points.)doc";
 
-static const char *mkd_doc_sgl_SlangSession_load_module = R"doc(Load a module by name.)doc";
+static const char *mkd_doc_sgl_SlangSession_load_cached_module =
+R"doc(Return the live module loaded with the same descriptor, or create and
+remember a new one.
+
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_load_module =
+R"doc(Load a module by name. Returns the existing module if one loaded under
+the same name is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_SlangSession_load_module_from_source =
 R"doc(Load a module from string source code. Returns the existing module if
@@ -9329,6 +9347,10 @@ static const char *mkd_doc_sgl_SlangSession_m_desc = R"doc(Descriptor containing
 
 static const char *mkd_doc_sgl_SlangSession_m_device = R"doc()doc";
 
+static const char *mkd_doc_sgl_SlangSession_m_loaded_modules =
+R"doc(Live modules created by load_module and load_module_from_source, by
+module name. Entries are removed when the module is destroyed.)doc";
+
 static const char *mkd_doc_sgl_SlangSession_m_nvapi_module = R"doc(Global NVAPI module linked to all programs.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_registered_modules =
@@ -9337,11 +9359,6 @@ load_module).
 Note: this is a vector, as order of creation matters.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_registered_programs = R"doc(All created sgl programs (via link_program))doc";
-
-static const char *mkd_doc_sgl_SlangSession_m_source_modules =
-R"doc(Live modules loaded from source, by module name (see
-load_module_from_source). Entries are removed when the module is
-destroyed.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_recreate_session =
 R"doc(Fully recreates this session and any loaded modules or linked
@@ -12146,9 +12163,17 @@ static const char *mkd_doc_sgl_lerp = R"doc(Linearly interpolate between a and b
 
 static const char *mkd_doc_sgl_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
-static const char *mkd_doc_sgl_load_module = R"doc(Load a slang module by name.)doc";
+static const char *mkd_doc_sgl_load_module =
+R"doc(Load a slang module by name. Returns the existing module if one loaded
+under the same name is still alive.
 
-static const char *mkd_doc_sgl_load_module_from_source = R"doc(Load a slang module from source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_load_module_from_source =
+R"doc(Load a slang module from source code. Returns the existing module if
+one with the same name, source and path is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_load_program = R"doc(Load a module and link a shader program in one step.)doc";
 

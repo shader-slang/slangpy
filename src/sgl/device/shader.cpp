@@ -562,11 +562,27 @@ ref<SlangModule> SlangSession::create_module(SlangModuleDesc desc)
     return module;
 }
 
+ref<SlangModule> SlangSession::load_cached_module(SlangModuleDesc desc)
+{
+    // Slang already returns its existing module for a name loaded before (and rejects different source),
+    // so a second wrapper would only add overhead: registration, hot reload bookkeeping and its own layout.
+    if (auto it = m_loaded_modules.find(desc.module_name); it != m_loaded_modules.end()) {
+        const SlangModuleDesc& existing = it->second->desc();
+        if (existing.source == desc.source && existing.path == desc.path)
+            return ref(it->second);
+    }
+
+    std::string module_name = desc.module_name;
+    ref<SlangModule> module = create_module(std::move(desc));
+    m_loaded_modules.insert_or_assign(std::move(module_name), module.get());
+    return module;
+}
+
 ref<SlangModule> SlangSession::load_module(std::string_view module_name)
 {
     SlangModuleDesc desc;
     desc.module_name = module_name;
-    return create_module(std::move(desc));
+    return load_cached_module(std::move(desc));
 }
 
 ref<SlangModule> SlangSession::load_module_from_source(
@@ -575,21 +591,11 @@ ref<SlangModule> SlangSession::load_module_from_source(
     std::optional<std::filesystem::path> path
 )
 {
-    // Slang already returns its existing module for a name loaded before (and rejects different source),
-    // so a second wrapper would only add overhead: registration, hot reload bookkeeping and its own layout.
-    if (auto it = m_source_modules.find(module_name); it != m_source_modules.end()) {
-        const SlangModuleDesc& existing = it->second->desc();
-        if (existing.source == source && existing.path == path)
-            return ref(it->second);
-    }
-
     SlangModuleDesc desc;
     desc.module_name = module_name;
     desc.source = source;
-    desc.path = path;
-    ref<SlangModule> module = create_module(std::move(desc));
-    m_source_modules.insert_or_assign(std::string{module_name}, module.get());
-    return module;
+    desc.path = std::move(path);
+    return load_cached_module(std::move(desc));
 }
 
 ref<SlangModule> SlangSession::compose_modules(
@@ -732,9 +738,9 @@ void SlangSession::_unregister_module(SlangModule* module)
     m_registered_modules.erase(existing);
 
     // Only drop the cache entry if it refers to this module and not a newer one loaded under the same name.
-    if (auto it = m_source_modules.find(module->desc().module_name);
-        it != m_source_modules.end() && it->second == module)
-        m_source_modules.erase(it);
+    if (auto it = m_loaded_modules.find(module->desc().module_name);
+        it != m_loaded_modules.end() && it->second == module)
+        m_loaded_modules.erase(it);
 }
 
 std::string SlangSession::to_string() const
