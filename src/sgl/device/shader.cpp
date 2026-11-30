@@ -575,11 +575,21 @@ ref<SlangModule> SlangSession::load_module_from_source(
     std::optional<std::filesystem::path> path
 )
 {
+    // Slang already returns its existing module for a name loaded before (and rejects different source),
+    // so a second wrapper would only add overhead: registration, hot reload bookkeeping and its own layout.
+    if (auto it = m_source_modules.find(module_name); it != m_source_modules.end()) {
+        const SlangModuleDesc& existing = it->second->desc();
+        if (existing.source == source && existing.path == path)
+            return ref(it->second);
+    }
+
     SlangModuleDesc desc;
     desc.module_name = module_name;
     desc.source = source;
     desc.path = path;
-    return create_module(std::move(desc));
+    ref<SlangModule> module = create_module(std::move(desc));
+    m_source_modules.insert_or_assign(std::string{module_name}, module.get());
+    return module;
 }
 
 ref<SlangModule> SlangSession::compose_modules(
@@ -720,6 +730,11 @@ void SlangSession::_unregister_module(SlangModule* module)
     auto existing = std::find(m_registered_modules.begin(), m_registered_modules.end(), module);
     SGL_ASSERT(existing != m_registered_modules.end());
     m_registered_modules.erase(existing);
+
+    // Only drop the cache entry if it refers to this module and not a newer one loaded under the same name.
+    if (auto it = m_source_modules.find(module->desc().module_name);
+        it != m_source_modules.end() && it->second == module)
+        m_source_modules.erase(it);
 }
 
 std::string SlangSession::to_string() const

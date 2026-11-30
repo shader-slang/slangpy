@@ -295,6 +295,7 @@ public:
     ref<SlangModule> load_module(std::string_view module_name);
 
     /// Load a module from string source code.
+    /// Returns the existing module if one with the same name, source and path is still alive.
     ref<SlangModule> load_module_from_source(
         std::string_view module_name,
         std::string_view source,
@@ -360,6 +361,10 @@ private:
     /// All loaded sgl modules (wrappers around IModule returned from load_module).
     /// Note: this is a vector, as order of creation matters.
     std::vector<SlangModule*> m_registered_modules;
+
+    /// Live modules loaded from source, by module name (see load_module_from_source).
+    /// Entries are removed when the module is destroyed.
+    std::map<std::string, SlangModule*, std::less<>> m_source_modules;
 
     /// All created sgl programs (via link_program)
     std::set<ShaderProgram*> m_registered_programs;
