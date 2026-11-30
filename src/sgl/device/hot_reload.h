@@ -70,6 +70,13 @@ private:
     std::set<SlangSession*> m_all_slang_sessions;
     bool m_last_build_failed{false};
     std::set<std::filesystem::path> m_watched_paths;
+    /// Per session: the Slang session last scanned and how many of its (append-only) loaded modules were
+    /// already scanned for dependencies, so each module load only scans new modules.
+    struct ScannedModules {
+        slang::ISession* slang_session{nullptr};
+        SlangInt count{0};
+    };
+    std::map<SlangSession*, ScannedModules> m_scanned_modules;
     bool m_has_reloaded;
 };
 

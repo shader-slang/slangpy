@@ -53,6 +53,7 @@ void HotReload::_register_slang_session(SlangSession* session)
 void HotReload::_unregister_slang_session(SlangSession* session)
 {
     m_all_slang_sessions.erase(session);
+    m_scanned_modules.erase(session);
 }
 
 void HotReload::_on_session_modules_changed(SlangSession* session)
@@ -101,10 +102,16 @@ void HotReload::recreate_all_sessions()
 
 void HotReload::update_watched_paths_for_session(SlangSession* session)
 {
-    // Iterate over all the dependencies of all modules in the session.
+    // Iterate over the dependencies of modules loaded since the last scan. A Slang session's loaded modules
+    // only grow; recreating the session (hot reload) yields a new Slang session, which is scanned from the start.
     slang::ISession* slang_session = session->get_slang_session();
+    ScannedModules& scanned = m_scanned_modules[session];
+    if (scanned.slang_session != slang_session)
+        scanned = {.slang_session = slang_session, .count = 0};
     SlangInt module_count = slang_session->getLoadedModuleCount();
-    for (SlangInt module_index = 0; module_index < module_count; module_index++) {
+    SlangInt first_module = std::min(scanned.count, module_count);
+    scanned.count = module_count;
+    for (SlangInt module_index = first_module; module_index < module_count; module_index++) {
         slang::IModule* slang_module = slang_session->getLoadedModule(module_index);
         SlangInt32 dependency_count = slang_module->getDependencyFileCount();
         for (SlangInt32 dependency_index = 0; dependency_index < dependency_count; dependency_index++) {
@@ -141,6 +148,8 @@ void HotReload::_clear_file_watches()
         m_file_system_watcher->remove_watch(path);
     }
     m_watched_paths.clear();
+    // Watches must be re-added from all modules on the next scan.
+    m_scanned_modules.clear();
 }
 
 } // namespace sgl

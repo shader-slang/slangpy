@@ -32,22 +32,21 @@ get_directory_files(const std::filesystem::path& directory)
     if (!std::filesystem::exists(directory))
         return {};
 
+    // This runs for every watched directory on each poll, so avoid per-file system calls: the iterator is
+    // non-recursive, so the file name is the path relative to the directory (std::filesystem::relative would
+    // canonicalize both paths, opening each file), and directory entries carry cached attributes and write times
+    // from the directory enumeration.
     std::map<std::filesystem::path, std::filesystem::file_time_type> files;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
-        if (entry.is_regular_file()) {
-            std::error_code ec;
-            std::filesystem::path rel_path = std::filesystem::relative(entry.path(), directory, ec);
-            if (ec) {
-                log_warn("Failed to get relative path for file \"{}\"", entry.path());
-                continue;
-            }
-            std::filesystem::file_time_type write_time = std::filesystem::last_write_time(entry.path(), ec);
-            if (ec) {
-                log_warn("Failed to get last write time for file \"{}\"", entry.path());
-                continue;
-            }
-            files.emplace(rel_path, write_time);
+        std::error_code ec;
+        if (!entry.is_regular_file(ec) || ec)
+            continue;
+        std::filesystem::file_time_type write_time = entry.last_write_time(ec);
+        if (ec) {
+            log_warn("Failed to get last write time for file \"{}\"", entry.path());
+            continue;
         }
+        files.emplace(entry.path().filename(), write_time);
     }
     return files;
 }
