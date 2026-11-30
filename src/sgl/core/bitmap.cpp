@@ -1775,46 +1775,6 @@ static std::pair<Bitmap::PixelFormat, bool> exr_pixel_format(std::span<const std
 
 #if SGL_HAS_OPENEXR
 
-class EXRIStream : public Imf::IStream {
-public:
-    EXRIStream(Stream* stream)
-        : IStream(stream->to_string().c_str())
-        , m_stream(stream)
-    {
-        m_offset = stream->tell();
-        m_size = stream->size();
-    }
-
-    bool isMemoryMapped() const override
-    {
-        // TODO add support for memory mapped streams
-        return false;
-    }
-
-    bool read(char* c, int n) override
-    {
-        m_stream->read(c, n);
-        return m_stream->tell() == m_size;
-    }
-
-    char* readMemoryMapped(int n) override
-    {
-        // TODO add support for memory mapped streams
-        SGL_UNUSED(n);
-        return nullptr;
-    }
-
-    uint64_t tellg() override { return m_stream->tell() - m_offset; }
-
-    void seekg(uint64_t pos) override { m_stream->seek((size_t)pos + m_offset); }
-
-    void clear() override { }
-
-private:
-    Stream* m_stream;
-    size_t m_offset, m_size;
-};
-
 class EXROStream : public Imf::OStream {
 public:
     EXROStream(Stream* stream)
@@ -2796,17 +2756,40 @@ static Bitmap::Info read_exr_info(Stream* stream)
     std::vector<std::string> channels;
     Bitmap::Info result{};
 #if SGL_HAS_OPENEXR
-    EXRIStream input(stream);
-    Imf::InputFile file(input);
-    const auto& header = file.header();
-    const auto& exr_channels = header.channels();
-    SGL_CHECK(exr_channels.begin() != exr_channels.end(), "EXR image has no channels");
-    for (auto it = exr_channels.begin(); it != exr_channels.end(); ++it)
-        channels.emplace_back(it.name());
-    const auto type = exr_channels.begin().channel().type;
-    result.component_type = exr_component_type(type);
-    result.width = header.dataWindow().max.x - header.dataWindow().min.x + 1;
-    result.height = header.dataWindow().max.y - header.dataWindow().min.y + 1;
+    // Parse only the header of the first part with OpenEXRCore, reading through the stream. Unlike Imf::InputFile,
+    // this does not read the chunk offset table.
+    EXRCoreInput input{.stream = stream, .offset = stream->tell(), .size = stream->size() - stream->tell()};
+    exr_context_initializer_t init = EXR_DEFAULT_CONTEXT_INITIALIZER;
+    init.error_handler_fn = &EXRCoreInput::handle_error;
+    init.read_fn = &EXRCoreInput::read;
+    init.size_fn = &EXRCoreInput::query_size;
+    init.user_data = &input;
+
+    struct ContextGuard {
+        exr_context_t ctxt{nullptr};
+        ~ContextGuard()
+        {
+            if (ctxt)
+                exr_finish(&ctxt);
+        }
+    } context;
+    const std::string file_name = stream_name(stream);
+    input.check(exr_start_read(&context.ctxt, file_name.c_str(), &init), "exr_start_read");
+    exr_context_t ctxt = context.ctxt;
+
+    const int part = 0;
+    const exr_attr_chlist_t* exr_channels = nullptr;
+    input.check(exr_get_channels(ctxt, part, &exr_channels), "exr_get_channels");
+    SGL_CHECK(exr_channels && exr_channels->num_channels > 0, "EXR image has no channels");
+    for (int i = 0; i < exr_channels->num_channels; ++i) {
+        const exr_attr_chlist_entry_t& channel = exr_channels->entries[i];
+        channels.emplace_back(channel.name.str, size_t(channel.name.length));
+    }
+    result.component_type = exr_component_type(exr_channels->entries[0].pixel_type);
+    exr_attr_box2i_t data_window;
+    input.check(exr_get_data_window(ctxt, part, &data_window), "exr_get_data_window");
+    result.width = uint32_t(int64_t(data_window.max.x) - data_window.min.x + 1);
+    result.height = uint32_t(int64_t(data_window.max.y) - data_window.min.y + 1);
 #else
     // TinyEXR accepts a header prefix; do not copy the encoded pixel payload.
     std::vector<uint8_t> prefix(8);

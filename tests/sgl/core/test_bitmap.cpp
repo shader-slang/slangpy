@@ -198,6 +198,39 @@ TEST_CASE("Bitmap_read_exr_large")
     check_exr_pattern(*read_exr("large-scanline.exr"), 3, Bitmap::ComponentType::float16);
 }
 
+TEST_CASE("Bitmap_read_exr_info")
+{
+    // The header matches the decoded image, also for an image that does not start at the beginning of the stream.
+    for (std::string_view name :
+         {"scanline-zip.exr", "tiled-zip.exr", "mixed-types.exr", "uint-y.exr", "luminance-chroma-alpha.exr"}) {
+        CAPTURE(name);
+        const std::string contents = read_file(exr_fixture(name));
+        MemoryStream stream;
+        const uint64_t prefix = 0;
+        stream.write(&prefix, sizeof(prefix));
+        stream.write(contents.data(), contents.size());
+        stream.seek(sizeof(prefix));
+        const auto info = Bitmap::read_info(&stream);
+        CHECK(stream.tell() == sizeof(prefix));
+        if (std::string_view(name) == "tiled-zip.exr" && !SGL_HAS_OPENEXR)
+            continue;
+        const auto bitmap = make_ref<Bitmap>(&stream, Bitmap::FileFormat::exr);
+        CHECK(info.width == bitmap->width());
+        CHECK(info.height == bitmap->height());
+        CHECK(info.channel_count == bitmap->channel_count());
+        CHECK(info.component_type == bitmap->component_type());
+        CHECK(info.pixel_format == bitmap->pixel_format());
+    }
+
+    // A corrupt header fails.
+    std::string contents = read_file(exr_fixture("scanline-zip.exr"));
+    contents.resize(16);
+    MemoryStream stream;
+    stream.write(contents.data(), contents.size());
+    stream.seek(0);
+    CHECK_THROWS(Bitmap::read_info(&stream));
+}
+
 #if SGL_HAS_OPENEXR
 
 // The following tests use features that only the OpenEXR reader supports.
