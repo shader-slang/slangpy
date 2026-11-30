@@ -3747,14 +3747,16 @@ Returns:
 static const char *mkd_doc_sgl_Device_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
 static const char *mkd_doc_sgl_Device_load_module =
-R"doc(Load a slang module by name. Returns the existing module if one loaded
-under the same name is still alive.
+R"doc(Load a slang module by name. Returns the existing module if
+load_module already loaded the same name and that module is still
+alive.
 
 )doc";
 
 static const char *mkd_doc_sgl_Device_load_module_from_source =
 R"doc(Load a slang module from source code. Returns the existing module if
-one with the same name, source and path is still alive.
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
 
 )doc";
 
@@ -9324,14 +9326,15 @@ remember a new one.
 )doc";
 
 static const char *mkd_doc_sgl_SlangSession_load_module =
-R"doc(Load a module by name. Returns the existing module if one loaded under
-the same name is still alive.
+R"doc(Load a module by name. Returns the existing module if load_module
+already loaded the same name and that module is still alive.
 
 )doc";
 
 static const char *mkd_doc_sgl_SlangSession_load_module_from_source =
 R"doc(Load a module from string source code. Returns the existing module if
-one with the same name, source and path is still alive.
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
 
 )doc";
 
@@ -12167,14 +12170,16 @@ static const char *mkd_doc_sgl_lerp = R"doc(Linearly interpolate between a and b
 static const char *mkd_doc_sgl_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
 static const char *mkd_doc_sgl_load_module =
-R"doc(Load a slang module by name. Returns the existing module if one loaded
-under the same name is still alive.
+R"doc(Load a slang module by name. Returns the existing module if
+load_module already loaded the same name and that module is still
+alive.
 
 )doc";
 
 static const char *mkd_doc_sgl_load_module_from_source =
 R"doc(Load a slang module from source code. Returns the existing module if
-one with the same name, source and path is still alive.
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
 
 )doc";
 

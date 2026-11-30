@@ -292,11 +292,12 @@ public:
     const SlangSessionDesc& desc() const { return m_desc; }
 
     /// Load a module by name.
-    /// Returns the existing module if one loaded under the same name is still alive.
+    /// Returns the existing module if load_module already loaded the same name and that module is still alive.
     ref<SlangModule> load_module(std::string_view module_name);
 
     /// Load a module from string source code.
-    /// Returns the existing module if one with the same name, source and path is still alive.
+    /// Returns the existing module if load_module_from_source already loaded the same name, source and path
+    /// and that module is still alive.
     ref<SlangModule> load_module_from_source(
         std::string_view module_name,
         std::string_view source,

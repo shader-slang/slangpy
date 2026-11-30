@@ -579,11 +579,12 @@ public:
     ref<SlangSession> create_slang_session(SlangSessionDesc desc);
 
     /// Load a slang module by name.
-    /// Returns the existing module if one loaded under the same name is still alive.
+    /// Returns the existing module if load_module already loaded the same name and that module is still alive.
     ref<SlangModule> load_module(std::string_view module_name);
 
     /// Load a slang module from source code.
-    /// Returns the existing module if one with the same name, source and path is still alive.
+    /// Returns the existing module if load_module_from_source already loaded the same name, source and path
+    /// and that module is still alive.
     ref<SlangModule> load_module_from_source(
         std::string_view module_name,
         std::string_view source,
@@ -1250,11 +1251,12 @@ SGL_API void convert_coop_vec_matrix(
 SGL_API ref<SlangSession> create_slang_session(SlangSessionDesc desc);
 
 /// Load a slang module by name.
-/// Returns the existing module if one loaded under the same name is still alive.
+/// Returns the existing module if load_module already loaded the same name and that module is still alive.
 SGL_API ref<SlangModule> load_module(std::string_view module_name);
 
 /// Load a slang module from source code.
-/// Returns the existing module if one with the same name, source and path is still alive.
+/// Returns the existing module if load_module_from_source already loaded the same name, source and path
+/// and that module is still alive.
 SGL_API ref<SlangModule> load_module_from_source(
     std::string_view module_name,
     std::string_view source,
