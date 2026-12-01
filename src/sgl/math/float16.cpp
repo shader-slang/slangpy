@@ -1,213 +1,122 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// Most of this code is derived from the GLM library at https://github.com/g-truc/glm
-// License: https://github.com/g-truc/glm/blob/master/copying.txt
-
 #include "float16.h"
+
+#if SGL_X86_64
+#if SGL_MSVC
+#include <intrin.h>
+#define SGL_F16C_TARGET
+#else
+#include <cpuid.h>
+#define SGL_F16C_TARGET __attribute__((target("avx,f16c")))
+#endif
+#include <immintrin.h>
+#endif
 
 namespace sgl::math {
 
-static float overflow()
-{
-    SGL_DIAGNOSTIC_PUSH
-    SGL_DISABLE_CLANG_WARNING("-Wdeprecated-volatile")
-    SGL_DISABLE_GCC_WARNING("-Wvolatile")
-    volatile float f = 1e10;
-    for (int i = 0; i < 10; ++i)
-        f *= f; // this will overflow before the for loop terminates
-    return f;
-    SGL_DIAGNOSTIC_POP
-}
+#if SGL_X86_64
 
-union uif32 {
-    float f;
-    unsigned int i;
-};
+namespace {
 
-uint16_t float32_to_float16(float value)
-{
-    uif32 entry;
-    entry.f = value;
-    int i = static_cast<int>(entry.i);
-
-    //
-    // Our floating point number, f, is represented by the bit
-    // pattern in integer i.  Disassemble that bit pattern into
-    // the sign, s, the exponent, e, and the significand, m.
-    // Shift s into the position where it will go in the
-    // resulting half number.
-    // Adjust e, accounting for the different exponent bias
-    // of float and half (127 versus 15).
-    //
-
-    int s = (i >> 16) & 0x00008000;
-    int e = ((i >> 23) & 0x000000ff) - (127 - 15);
-    int m = i & 0x007fffff;
-
-    //
-    // Now reassemble s, e and m into a half:
-    //
-
-    if (e <= 0) {
-        if (e < -10) {
-            //
-            // E is less than -10.  The absolute value of f is
-            // less than half_MIN (f may be a small normalized
-            // float, a denormalized float or a zero).
-            //
-            // We convert f to a half zero.
-            //
-
-            return uint16_t(s);
-        }
-
-        //
-        // E is between -10 and 0.  F is a normalized float,
-        // whose magnitude is less than __half_NRM_MIN.
-        //
-        // We convert f to a denormalized half.
-        //
-
-        m = (m | 0x00800000) >> (1 - e);
-
-        //
-        // Round to nearest, round "0.5" up.
-        //
-        // Rounding may cause the significand to overflow and make
-        // our number normalized.  Because of the way a half's bits
-        // are laid out, we don't have to treat this case separately;
-        // the code below will handle it correctly.
-        //
-
-        if (m & 0x00001000)
-            m += 0x00002000;
-
-        //
-        // Assemble the half from s, e (zero) and m.
-        //
-
-        return uint16_t(s | (m >> 13));
-    } else if (e == 0xff - (127 - 15)) {
-        if (m == 0) {
-            //
-            // F is an infinity; convert f to a half
-            // infinity with the same sign as f.
-            //
-
-            return uint16_t(s | 0x7c00);
-        } else {
-            //
-            // F is a NAN; we produce a half NAN that preserves
-            // the sign bit and the 10 leftmost bits of the
-            // significand of f, with one exception: If the 10
-            // leftmost bits are all zero, the NAN would turn
-            // into an infinity, so we have to set at least one
-            // bit in the significand.
-            //
-
-            m >>= 13;
-
-            return uint16_t(s | 0x7c00 | m | (m == 0));
-        }
-    } else {
-        //
-        // E is greater than zero.  F is a normalized float.
-        // We try to convert f to a normalized half.
-        //
-
-        //
-        // Round to nearest, round "0.5" up
-        //
-
-        if (m & 0x00001000) {
-            m += 0x00002000;
-
-            if (m & 0x00800000) {
-                m = 0;  // overflow in significand,
-                e += 1; // adjust exponent
-            }
-        }
-
-        //
-        // Handle exponent overflow
-        //
-
-        if (e > 30) {
-            overflow(); // Cause a hardware floating point overflow;
-
-            return uint16_t(s | 0x7c00); // Return infinity with same sign as f.
-        }
-
-        //
-        // Assemble the half from s, e and m.
-        //
-
-        return uint16_t(s | (e << 10) | (m >> 13));
+    /// Check for F16C support, including OS support for saving AVX (YMM) state,
+    /// which is required for the VEX-encoded conversion instructions.
+    bool cpu_has_f16c()
+    {
+        constexpr uint32_t osxsave_bit = 1u << 27;
+        constexpr uint32_t avx_bit = 1u << 28;
+        constexpr uint32_t f16c_bit = 1u << 29;
+        constexpr uint32_t required = osxsave_bit | avx_bit | f16c_bit;
+#if SGL_MSVC
+        int info[4] = {0};
+        __cpuid(info, 1);
+        const uint32_t ecx = static_cast<uint32_t>(info[2]);
+#else
+        unsigned int eax, ebx, ecx, edx;
+        if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx))
+            return false;
+#endif
+        if ((ecx & required) != required)
+            return false;
+        // XCR0 bits 1 (SSE state) and 2 (AVX state) must be enabled by the OS.
+#if SGL_MSVC
+        const uint64_t xcr0 = _xgetbv(0);
+#else
+        uint32_t xcr0_lo, xcr0_hi;
+        __asm__("xgetbv" : "=a"(xcr0_lo), "=d"(xcr0_hi) : "c"(0));
+        const uint64_t xcr0 = (uint64_t(xcr0_hi) << 32) | xcr0_lo;
+#endif
+        return (xcr0 & 0x6) == 0x6;
     }
-}
 
-float float16_to_float32(uint16_t value)
-{
-    int s = (value >> 15) & 0x00000001;
-    int e = (value >> 10) & 0x0000001f;
-    int m = value & 0x000003ff;
+    const bool s_has_f16c = cpu_has_f16c();
 
-    if (e == 0) {
-        if (m == 0) {
-            //
-            // Plus or minus zero
-            //
-
-            uif32 result;
-            result.i = static_cast<unsigned int>(s << 31);
-            return result.f;
-        } else {
-            //
-            // Denormalized number -- renormalize it
-            //
-
-            while (!(m & 0x00000400)) {
-                m <<= 1;
-                e -= 1;
-            }
-
-            e += 1;
-            m &= ~0x00000400;
+    SGL_F16C_TARGET void float32_to_float16_f16c(uint16_t* dst, const float* src, size_t count) noexcept
+    {
+        size_t i = 0;
+        for (; i + 8 <= count; i += 8) {
+            __m256 v = _mm256_loadu_ps(src + i);
+            __m128i h = _mm256_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), h);
         }
-    } else if (e == 31) {
-        if (m == 0) {
-            //
-            // Positive or negative infinity
-            //
-
-            uif32 result;
-            result.i = static_cast<unsigned int>((s << 31) | 0x7f800000);
-            return result.f;
-        } else {
-            //
-            // Nan -- preserve sign and significand bits
-            //
-
-            uif32 result;
-            result.i = static_cast<unsigned int>((s << 31) | 0x7f800000 | (m << 13));
-            return result.f;
+        if (i < count) {
+            alignas(32) float tmp_src[8] = {};
+            alignas(16) uint16_t tmp_dst[8];
+            const size_t rem = count - i;
+            for (size_t j = 0; j < rem; ++j)
+                tmp_src[j] = src[i + j];
+            __m128i h = _mm256_cvtps_ph(_mm256_load_ps(tmp_src), _MM_FROUND_TO_NEAREST_INT);
+            _mm_store_si128(reinterpret_cast<__m128i*>(tmp_dst), h);
+            for (size_t j = 0; j < rem; ++j)
+                dst[i + j] = tmp_dst[j];
         }
     }
 
-    //
-    // Normalized number
-    //
+    SGL_F16C_TARGET void float16_to_float32_f16c(float* dst, const uint16_t* src, size_t count) noexcept
+    {
+        size_t i = 0;
+        for (; i + 8 <= count; i += 8) {
+            __m128i h = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i));
+            _mm256_storeu_ps(dst + i, _mm256_cvtph_ps(h));
+        }
+        if (i < count) {
+            alignas(16) uint16_t tmp_src[8] = {};
+            alignas(32) float tmp_dst[8];
+            const size_t rem = count - i;
+            for (size_t j = 0; j < rem; ++j)
+                tmp_src[j] = src[i + j];
+            _mm256_store_ps(tmp_dst, _mm256_cvtph_ps(_mm_load_si128(reinterpret_cast<const __m128i*>(tmp_src))));
+            for (size_t j = 0; j < rem; ++j)
+                dst[i + j] = tmp_dst[j];
+        }
+    }
 
-    e = e + (127 - 15);
-    m = m << 13;
+} // namespace
 
-    //
-    // Assemble s, e and m.
-    //
+#endif // SGL_X86_64
 
-    uif32 result;
-    result.i = static_cast<unsigned int>((s << 31) | (e << 23) | m);
-    return result.f;
+void float32_to_float16(uint16_t* dst, const float* src, size_t count) noexcept
+{
+#if SGL_X86_64
+    if (s_has_f16c) {
+        float32_to_float16_f16c(dst, src, count);
+        return;
+    }
+#endif
+    for (size_t i = 0; i < count; ++i)
+        dst[i] = float32_to_float16(src[i]);
+}
+
+void float16_to_float32(float* dst, const uint16_t* src, size_t count) noexcept
+{
+#if SGL_X86_64
+    if (s_has_f16c) {
+        float16_to_float32_f16c(dst, src, count);
+        return;
+    }
+#endif
+    for (size_t i = 0; i < count; ++i)
+        dst[i] = float16_to_float32(src[i]);
 }
 
 } // namespace sgl::math

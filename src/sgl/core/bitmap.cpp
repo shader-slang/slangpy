@@ -2860,9 +2860,7 @@ void Bitmap::resample(
     const float* src_ptr;
     if (is_float16) {
         src_float_storage.resize(total_src);
-        const math::float16_t* src = data_as<math::float16_t>();
-        for (size_t i = 0; i < total_src; ++i)
-            src_float_storage[i] = static_cast<float>(src[i]);
+        math::float16_to_float32(src_float_storage.data(), data_as<uint16_t>(), total_src);
         src_ptr = src_float_storage.data();
     } else {
         src_ptr = data_as<float>();
@@ -2900,9 +2898,7 @@ void Bitmap::resample(
             for (size_t i = 0; i < total_dst; ++i)
                 dst_ptr[i] = std::clamp(dst_ptr[i], clamp.first, clamp.second);
         if (is_float16) {
-            math::float16_t* dst = target->data_as<math::float16_t>();
-            for (size_t i = 0; i < total_dst; ++i)
-                dst[i] = math::float16_t(dst_ptr[i]);
+            math::float32_to_float16(target->data_as<uint16_t>(), dst_ptr, total_dst);
         }
         return;
     }
@@ -2980,9 +2976,7 @@ void Bitmap::resample(
 
     // Write output to target bitmap.
     if (is_float16) {
-        math::float16_t* dst = target->data_as<math::float16_t>();
-        for (size_t i = 0; i < total_dst; ++i)
-            dst[i] = math::float16_t(dst_float[i]);
+        math::float32_to_float16(target->data_as<uint16_t>(), dst_float.data(), total_dst);
     } else {
         std::memcpy(target->data(), dst_float.data(), total_dst * sizeof(float));
     }
