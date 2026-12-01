@@ -2734,8 +2734,9 @@ void Bitmap::write_exr(Stream* stream, int quality) const
     uint8_t* memory = nullptr;
     size_t size = SaveEXRImageToMemory(&image, &header, &memory, &err);
     if (size == 0) {
+        const std::string message = err ? err : "";
         FreeEXRErrorMessage(err);
-        SGL_THROW(fmt::format("Failed to save EXR image!\n{}", err));
+        SGL_THROW("Failed to save EXR image!\n{}", message);
     }
     stream->write(memory, size);
 }
