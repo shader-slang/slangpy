@@ -832,10 +832,12 @@ DDSFile::DDSFile(Stream* stream)
     if (size < MIN_HEADER_SIZE)
         SGL_THROW("DDS file is too small");
 
-    m_data.resize(size);
-    stream->read(m_data.data(), m_data.size());
+    // Default-initialized (not zero-filled) allocation, as the read below overwrites it entirely.
+    m_data.reset(new uint8_t[size]);
+    m_size = size;
+    stream->read(m_data.get(), m_size);
 
-    if (!decode_header(m_data.data(), m_data.size(), m_data.size()))
+    if (!decode_header(m_data.get(), m_size, m_size))
         SGL_THROW("DDS file has invalid header");
 }
 
