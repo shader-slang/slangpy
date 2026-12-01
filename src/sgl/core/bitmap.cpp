@@ -106,6 +106,8 @@ SGL_DIAGNOSTIC_POP
 #endif
 
 #include <algorithm>
+#include <cstdlib>
+#include <memory>
 #include <new>
 #include <numeric>
 #include <map>
@@ -2738,6 +2740,8 @@ void Bitmap::write_exr(Stream* stream, int quality) const
         FreeEXRErrorMessage(err);
         SGL_THROW("Failed to save EXR image!\n{}", message);
     }
+    // tinyexr allocates the encoded image with malloc.
+    std::unique_ptr<uint8_t, decltype(&std::free)> memory_guard(memory, &std::free);
     stream->write(memory, size);
 }
 
