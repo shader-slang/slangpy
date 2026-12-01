@@ -38,6 +38,12 @@ float reference_float16_to_float32(uint16_t h)
     return sign ? -value : value;
 }
 
+/// Expected float32 bits for a float16 NaN: sign, all-ones exponent, quiet bit and payload.
+uint32_t nan_bits(uint16_t h)
+{
+    return (uint32_t(h & 0x8000u) << 16) | 0x7fc00000u | (uint32_t(h & 0x3ffu) << 13);
+}
+
 } // namespace
 
 TEST_SUITE_BEGIN("float16");
@@ -129,7 +135,7 @@ TEST_CASE("float16_to_float32_exhaustive")
         const float ref = reference_float16_to_float32(h);
         bool ok = f2u(scalar) == f2u(soft) && f2u(scalar) == f2u(bulk[i]);
         if (std::isnan(ref))
-            ok = ok && std::isnan(scalar) && std::signbit(scalar) == std::signbit(ref);
+            ok = ok && f2u(scalar) == nan_bits(h);
         else
             ok = ok && f2u(scalar) == f2u(ref);
         // Round trip is exact for non-NaN values.

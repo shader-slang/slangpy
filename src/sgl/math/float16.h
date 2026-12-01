@@ -19,6 +19,8 @@ namespace sgl::math {
 // - float16 denormals are fully supported in both directions.
 // - NaNs are quieted and their payload is preserved (truncated to the upper bits when narrowing), matching the
 //   behavior of x86 F16C (VCVTPS2PH/VCVTPH2PS) and ARMv8 FCVT.
+// These guarantees assume the default floating-point environment (round to nearest, exceptions masked,
+// ARM64 default-NaN mode off). sgl never changes it.
 
 /// Portable float32 -> float16 conversion (round to nearest even). Prefer float32_to_float16().
 /// Based on "float_to_half_fast3_rtne" by Fabian Giesen (public domain).
