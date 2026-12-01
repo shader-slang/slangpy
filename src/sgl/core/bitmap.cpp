@@ -87,22 +87,13 @@ SGL_DIAGNOSTIC_POP
 #endif
 
 #if SGL_HAS_OPENEXR
-#include <ImfInputFile.h>
-#include <ImfStandardAttributes.h>
-#include <ImfRgbaYca.h>
-#include <ImfOutputFile.h>
 #include <ImfChannelList.h>
+#include <ImfChromaticities.h>
 #include <ImfFrameBuffer.h>
-#include <ImfStringAttribute.h>
-#include <ImfIntAttribute.h>
-#include <ImfFloatAttribute.h>
-#include <ImfDoubleAttribute.h>
-#include <ImfCompressionAttribute.h>
-#include <ImfVecAttribute.h>
-#include <ImfMatrixAttribute.h>
-#include <ImfVersion.h>
+#include <ImfHeader.h>
 #include <ImfIO.h>
-#include <ImathBox.h>
+#include <ImfOutputFile.h>
+#include <ImfRgbaYca.h>
 #include <openexr.h>
 #else
 SGL_DIAGNOSTIC_PUSH
