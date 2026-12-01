@@ -58,8 +58,10 @@ derivative works thereof, in binary and source code form.
 #include "sgl/core/downsample.h"
 #include "sgl/core/bc_codec.h"
 #include "sgl/core/bc_types.h"
+#include "sgl/core/deferred.h"
 #include "sgl/device/native_formats.h"
 
+#include "sgl/math/float16.h"
 #include "sgl/math/scalar_types.h"
 
 #include "sgl/stl/bit.h"
@@ -86,23 +88,14 @@ SGL_DIAGNOSTIC_POP
 #endif
 
 #if SGL_HAS_OPENEXR
-#include <ImfInputFile.h>
-#include <ImfStandardAttributes.h>
-#include <ImfRgbaYca.h>
-#include <ImfOutputFile.h>
 #include <ImfChannelList.h>
+#include <ImfChromaticities.h>
 #include <ImfFrameBuffer.h>
-#include <ImfStringAttribute.h>
-#include <ImfIntAttribute.h>
-#include <ImfFloatAttribute.h>
-#include <ImfDoubleAttribute.h>
-#include <ImfCompressionAttribute.h>
-#include <ImfVecAttribute.h>
-#include <ImfMatrixAttribute.h>
-#include <ImfVersion.h>
+#include <ImfHeader.h>
 #include <ImfIO.h>
-#include <ImathBox.h>
-#include <IlmThreadPool.h>
+#include <ImfOutputFile.h>
+#include <ImfRgbaYca.h>
+#include <openexr.h>
 #else
 SGL_DIAGNOSTIC_PUSH
 SGL_DISABLE_MSVC_WARNING(4245 4706 4702)
@@ -114,6 +107,8 @@ SGL_DIAGNOSTIC_POP
 #endif
 
 #include <algorithm>
+#include <cstdlib>
+#include <memory>
 #include <new>
 #include <numeric>
 #include <map>
@@ -665,10 +660,7 @@ Bitmap::FileFormat Bitmap::detect_file_format(Stream* stream)
     return format;
 }
 
-void Bitmap::static_init()
-{
-    // IlmThread::ThreadPool::globalThreadPool().setThreadProvider(new EXRThreadPool());
-}
+void Bitmap::static_init() { }
 
 void Bitmap::static_shutdown() { }
 
@@ -1498,7 +1490,7 @@ void Bitmap::read_jpg(Stream* stream, const ReadOptions& options)
 
     initialize_jpeg_reader(cinfo, jerr, jbuf, stream);
     Info info = read_jpeg_header(cinfo);
-#ifdef JCS_EXTENSIONS
+#ifdef JCS_ALPHA_EXTENSIONS
     // libjpeg-turbo converts luminance and color to RGBA with opaque alpha while decoding.
     if (options.expand_to_rgba) {
         cinfo.out_color_space = JCS_EXT_RGBA;
@@ -1696,8 +1688,10 @@ void Bitmap::write_hdr(Stream* stream) const
 
 namespace {
     namespace exr_channels {
-        enum { unknown, R, G, B, X, Y, Z, A, RY, BY, CLASS_COUNT };
-    }
+        // Channels sort in this order. A follows RY and BY, so Y/RY/BY/A images sort as Y, RY, BY, A and convert to
+        // R, G, B, A.
+        enum { unknown, R, G, B, X, Y, Z, RY, BY, A, CLASS_COUNT };
+    } // namespace exr_channels
 } // namespace
 
 // Classification scheme for color channels.
@@ -1775,46 +1769,6 @@ static std::pair<Bitmap::PixelFormat, bool> exr_pixel_format(std::span<const std
 
 #if SGL_HAS_OPENEXR
 
-class EXRIStream : public Imf::IStream {
-public:
-    EXRIStream(Stream* stream)
-        : IStream(stream->to_string().c_str())
-        , m_stream(stream)
-    {
-        m_offset = stream->tell();
-        m_size = stream->size();
-    }
-
-    bool isMemoryMapped() const override
-    {
-        // TODO add support for memory mapped streams
-        return false;
-    }
-
-    bool read(char* c, int n) override
-    {
-        m_stream->read(c, n);
-        return m_stream->tell() == m_size;
-    }
-
-    char* readMemoryMapped(int n) override
-    {
-        // TODO add support for memory mapped streams
-        SGL_UNUSED(n);
-        return nullptr;
-    }
-
-    uint64_t tellg() override { return m_stream->tell() - m_offset; }
-
-    void seekg(uint64_t pos) override { m_stream->seek((size_t)pos + m_offset); }
-
-    void clear() override { }
-
-private:
-    Stream* m_stream;
-    size_t m_offset, m_size;
-};
-
 class EXROStream : public Imf::OStream {
 public:
     EXROStream(Stream* stream)
@@ -1847,72 +1801,154 @@ static Bitmap::ComponentType exr_component_type(Imf::PixelType pixel_type)
     }
 }
 
-void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
+static Bitmap::ComponentType exr_component_type(exr_pixel_type_t pixel_type)
 {
-    EXRIStream is(stream);
-    Imf::InputFile file(is);
+    return exr_component_type(Imf::PixelType(pixel_type));
+}
 
-    const Imf::Header& header = file.header();
-    const Imf::ChannelList& channels = header.channels();
+/// Input of an OpenEXRCore read context.
+/// OpenEXRCore reads chunks from several threads at once with pread semantics. Files are read with OpenEXRCore's own
+/// file implementation; other streams are read through the stateful sgl stream with serialized reads.
+struct EXRCoreInput {
+    Stream* stream;
+    size_t offset;
+    size_t size;
+    std::mutex read_mutex;
+    std::mutex error_mutex;
+    exr_result_t error_code{EXR_ERR_SUCCESS};
+    std::string error;
 
-    if (channels.begin() == channels.end())
-        SGL_THROW("EXR image does not contain any channels!");
+    static int64_t read(
+        exr_const_context_t ctxt,
+        void* user_data,
+        void* buffer,
+        uint64_t size,
+        uint64_t offset,
+        exr_stream_error_func_ptr_t error_cb
+    )
+    {
+        auto input = static_cast<EXRCoreInput*>(user_data);
+        if (offset >= input->size)
+            return 0;
+        const size_t count = size_t(std::min<uint64_t>(size, input->size - offset));
+        try {
+            std::lock_guard lock(input->read_mutex);
+            input->stream->seek(input->offset + size_t(offset));
+            input->stream->read(buffer, count);
+        } catch (const std::exception& e) {
+            error_cb(ctxt, EXR_ERR_READ_IO, "%s", e.what());
+            return -1;
+        }
+        return int64_t(count);
+    }
 
-#if 0
-    // Load meta data.
-    for (auto it = header.begin(); it != header.end(); ++it) {
-        std::string name = it.name();
-        const Imf::Attribute* attr = &it.attribute();
-        std::string type_name = attr->typeName();
+    static int64_t query_size(exr_const_context_t ctxt, void* user_data)
+    {
+        SGL_UNUSED(ctxt);
+        return int64_t(static_cast<EXRCoreInput*>(user_data)->size);
+    }
 
-        if (type_name == "string") {
-            auto v = static_cast<const Imf::StringAttribute*>(attr);
-            m_metadata.set_string(name, v->value());
-        } else if (type_name == "int") {
-            auto v = static_cast<const Imf::IntAttribute*>(attr);
-            m_metadata.set_long(name, v->value());
-        } else if (type_name == "float") {
-            auto v = static_cast<const Imf::FloatAttribute*>(attr);
-            m_metadata.set_float(name, Properties::Float(v->value()));
-        } else if (type_name == "double") {
-            auto v = static_cast<const Imf::DoubleAttribute*>(attr);
-            m_metadata.set_float(name, Properties::Float(v->value()));
-        } else if (type_name == "v3f") {
-            auto v = static_cast<const Imf::V3fAttribute*>(attr);
-            Imath::V3f vec = v->value();
-            m_metadata.set_array3f(name, Vector3f(vec.x, vec.y, vec.z));
-        } else if (type_name == "m44f") {
-            auto v = static_cast<const Imf::M44fAttribute*>(attr);
-            Matrix4f M;
-            for (size_t i = 0; i < 4; ++i)
-                for (size_t j = 0; j < 4; ++j)
-                    M(i, j) = v->value().x[i][j];
-            m_metadata.set_transform(name, Transform4f(M));
-        } else if (type_name == "m33f") {
-            auto v = static_cast<const Imf::M33fAttribute*>(attr);
-            Matrix3f M;
-            for (size_t i = 0; i < 3; ++i)
-                for (size_t j = 0; j < 3; ++j)
-                    M(i, j) = v->value().x[i][j];
-            m_metadata.set_transform3f(name, Transform3f(M));
+    static void handle_error(exr_const_context_t ctxt, exr_result_t code, const char* message)
+    {
+        void* user_data = nullptr;
+        if (exr_get_user_data(ctxt, &user_data) != EXR_ERR_SUCCESS || !user_data)
+            return;
+        auto input = static_cast<EXRCoreInput*>(user_data);
+        std::lock_guard lock(input->error_mutex);
+        if (input->error.empty()) {
+            input->error_code = code;
+            input->error = fmt::format("{} ({})", message ? message : "", exr_get_error_code_as_string(code));
         }
     }
-#endif
 
-    // bool process_colors = false;
-    // m_srgb_gamma = false;
-    // m_premultiplied_alpha = true;
-    // m_pixel_format = PixelFormat::MultiChannel;
-    // m_struct = new DataStruct();
-    Imf::PixelType pixel_type = channels.begin().channel().type;
+    void clear_error()
+    {
+        std::lock_guard lock(error_mutex);
+        error_code = EXR_ERR_SUCCESS;
+        error.clear();
+    }
 
+    void check(exr_result_t result, const char* what)
+    {
+        if (result == EXR_ERR_SUCCESS)
+            return;
+        std::lock_guard lock(error_mutex);
+        // Only use the recorded message if it belongs to this failure; otherwise it may stem from another call or
+        // from a concurrently decoded chunk.
+        SGL_THROW(
+            "Failed to read EXR image: {} failed: {}",
+            what,
+            error_code == result ? error : std::string(exr_get_default_error_message(result))
+        );
+    }
+};
+
+void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
+{
+    auto fs = dynamic_cast<FileStream*>(stream);
+    const std::string file_name = stream_name(stream);
+
+    EXRCoreInput input{.stream = stream, .offset = stream->tell(), .size = stream->size() - stream->tell()};
+
+    exr_context_initializer_t init = EXR_DEFAULT_CONTEXT_INITIALIZER;
+    init.error_handler_fn = &EXRCoreInput::handle_error;
+    init.user_data = &input;
+
+    // Read files opened read-only that start at the beginning with OpenEXRCore's file implementation (pread /
+    // ReadFile on its own handle, UTF-8 path). Chunk reads then run concurrently without a lock and avoid std::fstream,
+    // which took about a third of the CPU time of reading PIZ images through the stream. Writable streams may hold
+    // unflushed data, so they are always read through the stream. If the file at the path no longer has the size of
+    // the open file (replaced since the stream was opened), the stream is read as well. A replacement of the same
+    // size is not detected; std::fstream offers no handle to compare file identities.
+    bool read_by_path = fs && fs->mode() == FileStream::Mode::read && input.offset == 0;
+    if (read_by_path) {
+        std::error_code ec;
+        const auto file_size = std::filesystem::file_size(fs->path(), ec);
+        read_by_path = !ec && file_size == input.size;
+    }
+    if (!read_by_path) {
+        init.read_fn = &EXRCoreInput::read;
+        init.size_fn = &EXRCoreInput::query_size;
+    }
+
+    // exr_finish resets the context to null.
+    exr_context_t ctxt = nullptr;
+    SGL_DEFERRED(if (ctxt) exr_finish(&ctxt););
+    exr_result_t start_result = exr_start_read(&ctxt, file_name.c_str(), &init);
+    if (start_result != EXR_ERR_SUCCESS && read_by_path) {
+        // The path may no longer refer to the open file (renamed or deleted), fall back to reading the stream.
+        if (ctxt)
+            exr_finish(&ctxt);
+        input.clear_error();
+        init.read_fn = &EXRCoreInput::read;
+        init.size_fn = &EXRCoreInput::query_size;
+        start_result = exr_start_read(&ctxt, file_name.c_str(), &init);
+    }
+    input.check(start_result, "exr_start_read");
+
+    // Like Imf::InputFile, read the first part of multi-part files.
+    const int part = 0;
+    exr_storage_t storage;
+    input.check(exr_get_storage(ctxt, part, &storage), "exr_get_storage");
+    if (storage != EXR_STORAGE_SCANLINE && storage != EXR_STORAGE_TILED)
+        SGL_THROW("Deep EXR images are not supported!");
+
+    const exr_attr_chlist_t* channels = nullptr;
+    input.check(exr_get_channels(ctxt, part, &channels), "exr_get_channels");
+    if (!channels || channels->num_channels == 0)
+        SGL_THROW("EXR image does not contain any channels!");
+
+    // All channels are read with the type of the first channel, OpenEXRCore converts the others.
+    const exr_pixel_type_t pixel_type = channels->entries[0].pixel_type;
     m_component_type = exr_component_type(pixel_type);
 
     // Order channels based on their name and suffix.
     std::vector<std::string> channels_sorted;
-    for (auto it = channels.begin(); it != channels.end(); ++it) {
-        std::string name(it.name());
-        channels_sorted.push_back(name);
+    for (int i = 0; i < channels->num_channels; ++i) {
+        const exr_attr_chlist_entry_t& channel = channels->entries[i];
+        if (channel.x_sampling != 1 || channel.y_sampling != 1)
+            SGL_THROW("Sub-sampled channels are not supported!");
+        channels_sorted.emplace_back(channel.name.str, size_t(channel.name.length));
     }
     std::sort(
         channels_sorted.begin(),
@@ -1933,7 +1969,7 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
     const auto [pixel_format, luminance_chroma_format] = exr_pixel_format(channels_sorted);
     m_pixel_format = pixel_format;
 
-    // Add an alpha channel that OpenEXR fills while decoding, since the file has no such channel.
+    // Add an alpha channel, since the file has no such channel. It is set to one while decoding.
     const bool add_alpha = options.expand_to_rgba && pixel_format == PixelFormat::rgb && !luminance_chroma_format
         && channels_sorted == std::vector<std::string>{"R", "G", "B"};
     if (add_alpha) {
@@ -1945,17 +1981,15 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     // Check if there is a chromaticity header entry.
     Imf::Chromaticities file_chroma;
-    if (Imf::hasChromaticities(file.header()))
-        file_chroma = Imf::chromaticities(file.header());
-
-#if 0
-    auto chroma_eq = [](const Imf::Chromaticities& a, const Imf::Chromaticities& b)
-    {
-        return (a.red - b.red).length2() + (a.green - b.green).length2() + (a.blue - b.blue).length2()
-            + (a.white - b.white).length2()
-            < 1e-6f;
-    };
-#endif
+    exr_attr_chromaticities_t chroma;
+    if (exr_attr_get_chromaticities(ctxt, part, "chromaticities", &chroma) == EXR_ERR_SUCCESS) {
+        file_chroma = Imf::Chromaticities(
+            Imath::V2f(chroma.red_x, chroma.red_y),
+            Imath::V2f(chroma.green_x, chroma.green_y),
+            Imath::V2f(chroma.blue_x, chroma.blue_y),
+            Imath::V2f(chroma.white_x, chroma.white_y)
+        );
+    }
 
     auto set_suffix = [](std::string& name, const std::string& suffix)
     {
@@ -1966,9 +2000,10 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
             name = suffix;
     };
 
-    Imath::Box2i data_window = file.header().dataWindow();
-    m_width = data_window.max.x - data_window.min.x + 1;
-    m_height = data_window.max.y - data_window.min.y + 1;
+    exr_attr_box2i_t data_window;
+    input.check(exr_get_data_window(ctxt, part, &data_window), "exr_get_data_window");
+    m_width = uint32_t(int64_t(data_window.max.x) - data_window.min.x + 1);
+    m_height = uint32_t(int64_t(data_window.max.y) - data_window.min.y + 1);
 
     size_t pixel_stride = this->bytes_per_pixel();
     size_t pixel_count = this->pixel_count();
@@ -1976,71 +2011,139 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     allocate_data(row_stride * m_height);
 
-#if 0
-    using ResampleBuffer = std::pair<std::string, ref<Bitmap>>;
-    std::vector<ResampleBuffer> resample_buffers;
-#endif
-
-    uint8_t* ptr = m_data - (data_window.min.x + data_window.min.y * m_width) * pixel_stride;
-
-    // Tell OpenEXR where the image data should be put.
-    Imf::FrameBuffer framebuffer;
-    for (const auto& field : *m_pixel_struct) {
-        if (add_alpha && field.name == "A") {
-            // Missing channels are filled with the slice's fill value: one, or the maximum value for uint32.
-            const double one = pixel_type == Imf::UINT ? double(std::numeric_limits<uint32_t>::max()) : 1.0;
-            framebuffer.insert(
-                field.name,
-                Imf::Slice(pixel_type, (char*)(ptr + field.offset), pixel_stride, row_stride, 1, 1, one)
-            );
-            continue;
-        }
-        const Imf::Channel& channel = channels[field.name];
-        int x_sampling = channel.xSampling;
-        int y_sampling = channel.ySampling;
-        Imf::Slice slice;
-
-        if (x_sampling == 1 && y_sampling == 1) {
-            // Full resolution channel. Load directly.
-            slice = Imf::Slice(pixel_type, (char*)(ptr + field.offset), pixel_stride, row_stride);
-        } else {
-            // Sub-sampled channel. Need to rescale later.
-            SGL_THROW("Sub-sampled channels are not supported!");
-#if 0
-            Vector2u channel_size = m_size / sampling;
-
-            ref<Bitmap> bitmap = new Bitmap(PixelFormat::Y, m_component_format, channel_size);
-
-            uint8_t* ptr_nested = bitmap->uint8_data()
-                - (data_window.min.x / sampling.x() + data_window.min.y / sampling.y() * (size_t)channel_size.x())
-                    * field.size;
-
-            slice = Imf::Slice(
-                pixel_type,
-                (char*)ptr_nested,
-                field.size,
-                field.size * channel_size.x(),
-                sampling.x(),
-                sampling.y()
-            );
-
-            resample_buffers.emplace_back(field.name, std::move(bitmap));
-#endif
-        }
-        framebuffer.insert(field.name, slice);
-    }
-
     log_debug(
         "Reading OpenEXR file \"{}\" ({}x{}, {}, {}) ...",
-        stream_name(stream),
+        file_name,
         m_width,
         m_height,
         m_pixel_format,
         m_component_type
     );
 
-    file.setFrameBuffer(framebuffer);
-    file.readPixels(data_window.min.y, data_window.max.y);
+    // Enumerate the chunks of the image. Tiled images are read at level 0.
+    const bool tiled = storage == EXR_STORAGE_TILED;
+    int32_t chunk_count = 0;
+    int32_t chunk_width = 0;
+    int32_t chunk_height = 0;
+    int32_t tile_count_x = 0;
+    if (tiled) {
+        int32_t tile_count_y = 0;
+        input.check(exr_get_tile_counts(ctxt, part, 0, 0, &tile_count_x, &tile_count_y), "exr_get_tile_counts");
+        input.check(exr_get_tile_sizes(ctxt, part, 0, 0, &chunk_width, &chunk_height), "exr_get_tile_sizes");
+        chunk_count = tile_count_x * tile_count_y;
+    } else {
+        input.check(exr_get_scanlines_per_chunk(ctxt, part, &chunk_height), "exr_get_scanlines_per_chunk");
+        chunk_width = int32_t(m_width);
+        chunk_count = int32_t((int64_t(m_height) + chunk_height - 1) / chunk_height);
+    }
+
+    // Decode chunks in parallel on sgl's task pool. Imf::InputFile waits for its own thread pool on a semaphore,
+    // which would deadlock if its tasks ran on sgl's pool while every worker reads an EXR. Waiting on sgl's pool
+    // instead lets the waiting thread run other tasks, so EXR reads on pool workers can nest.
+    // Each task decodes about 1M pixels. Every task sets up its own decoder, and smaller tasks made batches of images
+    // read on all pool workers slower (256K pixels: 25% slower for 48 2K PIZ images on 64 threads), while a single 4K
+    // image still splits into 16 tasks.
+    const int32_t chunks_per_task = int32_t(
+        std::max(int64_t(1), int64_t(1024 * 1024) / std::max(int64_t(1), int64_t(chunk_width) * chunk_height))
+    );
+    uint8_t* data = m_data;
+    const DataStruct* pixel_struct = m_pixel_struct.get();
+    const int16_t bytes_per_element = pixel_type == EXR_PIXEL_HALF ? 2 : 4;
+
+    // Value of the added alpha channel: one, or the maximum value for uint32, like Imf::Slice fill values.
+    uint8_t alpha_one[4] = {};
+    if (pixel_type == EXR_PIXEL_HALF) {
+        const uint16_t value = 0x3c00;
+        std::memcpy(alpha_one, &value, sizeof(value));
+    } else if (pixel_type == EXR_PIXEL_FLOAT) {
+        const float value = 1.f;
+        std::memcpy(alpha_one, &value, sizeof(value));
+    } else {
+        const uint32_t value = std::numeric_limits<uint32_t>::max();
+        std::memcpy(alpha_one, &value, sizeof(value));
+    }
+    const size_t alpha_offset = add_alpha ? pixel_struct->field("A").offset : 0;
+
+    // End of the decoded chunk data, relative to input.offset.
+    std::atomic<uint64_t> data_end{0};
+
+    auto decode_chunks = [&](thread::blocked_range<int32_t> range)
+    {
+        exr_decode_pipeline_t decoder = EXR_DECODE_PIPELINE_INITIALIZER;
+        bool decoder_initialized = false;
+        SGL_DEFERRED(if (decoder_initialized) exr_decoding_destroy(ctxt, &decoder););
+
+        for (int32_t chunk = *range.begin(); chunk != *range.end(); ++chunk) {
+            exr_chunk_info_t cinfo;
+            int64_t x, y;
+            if (tiled) {
+                input.check(
+                    exr_read_tile_chunk_info(ctxt, part, chunk % tile_count_x, chunk / tile_count_x, 0, 0, &cinfo),
+                    "exr_read_tile_chunk_info"
+                );
+                // Tile chunks store the tile index.
+                x = int64_t(cinfo.start_x) * chunk_width;
+                y = int64_t(cinfo.start_y) * chunk_height;
+            } else {
+                input.check(
+                    exr_read_scanline_chunk_info(ctxt, part, data_window.min.y + chunk * chunk_height, &cinfo),
+                    "exr_read_scanline_chunk_info"
+                );
+                x = int64_t(cinfo.start_x) - data_window.min.x;
+                y = int64_t(cinfo.start_y) - data_window.min.y;
+            }
+
+            const uint64_t chunk_end = cinfo.data_offset + cinfo.packed_size;
+            uint64_t end = data_end.load(std::memory_order_relaxed);
+            while (end < chunk_end && !data_end.compare_exchange_weak(end, chunk_end, std::memory_order_relaxed)) { }
+
+            if (!decoder_initialized) {
+                input.check(exr_decoding_initialize(ctxt, part, &cinfo, &decoder), "exr_decoding_initialize");
+                decoder_initialized = true;
+            } else {
+                input.check(exr_decoding_update(ctxt, part, &cinfo, &decoder), "exr_decoding_update");
+            }
+
+            uint8_t* chunk_data = data + size_t(y) * row_stride + size_t(x) * pixel_stride;
+            for (int16_t c = 0; c < decoder.channel_count; ++c) {
+                exr_coding_channel_info_t& channel = decoder.channels[c];
+                const DataStruct::Field& field = pixel_struct->field(channel.channel_name);
+                channel.decode_to_ptr = chunk_data + field.offset;
+                channel.user_pixel_stride = int32_t(pixel_stride);
+                channel.user_line_stride = int32_t(row_stride);
+                channel.user_bytes_per_element = bytes_per_element;
+                channel.user_data_type = uint16_t(pixel_type);
+            }
+
+            input.check(
+                exr_decoding_choose_default_routines(ctxt, part, &decoder),
+                "exr_decoding_choose_default_routines"
+            );
+            input.check(exr_decoding_run(ctxt, part, &decoder), "exr_decoding_run");
+
+            if (add_alpha) {
+                for (int32_t row = 0; row < cinfo.height; ++row) {
+                    uint8_t* alpha = chunk_data + size_t(row) * row_stride + alpha_offset;
+                    for (int32_t col = 0; col < cinfo.width; ++col, alpha += pixel_stride)
+                        std::memcpy(alpha, alpha_one, size_t(bytes_per_element));
+                }
+            }
+        }
+    };
+    thread::parallel_for(thread::blocked_range<int32_t>(0, chunk_count, chunks_per_task), std::move(decode_chunks));
+
+    // Leave the stream at the end of the image data, independent of the order in which chunks were read, so data
+    // following the image can be read. If chunks were not decoded (other mip levels or parts), the end of the image is
+    // not known and the stream is left at its end.
+    int part_count = 0;
+    int32_t part_chunk_count = 0;
+    input.check(exr_get_count(ctxt, &part_count), "exr_get_count");
+    input.check(exr_get_chunk_count(ctxt, part, &part_chunk_count), "exr_get_chunk_count");
+    const uint64_t end = data_end.load();
+    if (part_count == 1 && part_chunk_count == chunk_count && end > 0 && end <= input.size)
+        stream->seek(input.offset + size_t(end));
+    else
+        stream->seek(input.offset + input.size);
 
 #if 0
     for (auto& buf : resample_buffers) {
@@ -2100,9 +2203,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
                     b = b * scale + .5f;
                 }
 
-                data[0] = T(exr_channels::R);
-                data[1] = T(exr_channels::G);
-                data[2] = T(exr_channels::B);
+                data[0] = T(r);
+                data[1] = T(g);
+                data[2] = T(b);
                 data += channel_count();
             }
         };
@@ -2372,7 +2475,8 @@ static Bitmap::ComponentType exr_component_type(int pixel_type)
 void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 {
     SGL_UNUSED(options);
-    size_t size = stream->size();
+    // Read from the current position, the image may not start at the beginning of the stream.
+    size_t size = stream->size() - stream->tell();
     std::unique_ptr<uint8_t[]> memory(new uint8_t[size]);
     stream->read(memory.get(), size);
 
@@ -2384,12 +2488,17 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     EXRHeader header;
     InitEXRHeader(&header);
+    SGL_DEFERRED(FreeEXRHeader(&header););
     const char* err = nullptr;
     if (ParseEXRHeaderFromMemory(&header, &version, memory.get(), size, &err) != TINYEXR_SUCCESS) {
-        SGL_THROW(fmt::format("Failed to parse EXR header!\n{}", err));
-        // FreeEXRErrorMessage(err);
+        const std::string message = err ? err : "";
+        FreeEXRErrorMessage(err);
+        SGL_THROW("Failed to parse EXR header!\n{}", message);
     }
+    if (header.tiled)
+        SGL_THROW("Tiled EXR images are not supported (requires OpenEXR)!");
 
+    // Like OpenEXR, all channels are read with the type of the first channel.
     m_component_type = exr_component_type(header.pixel_types[0]);
 
     // Order channels based on their name and suffix.
@@ -2418,6 +2527,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     m_srgb_gamma = false;
 
+    m_width = header.data_window.max_x - header.data_window.min_x + 1;
+    m_height = header.data_window.max_y - header.data_window.min_y + 1;
+
     log_debug(
         "Reading OpenEXR file \"{}\" ({}x{}, {}, {}) ...",
         stream_name(stream),
@@ -2431,10 +2543,12 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
     InitEXRImage(&image);
 
     if (LoadEXRImageFromMemory(&image, &header, memory.get(), size, &err) != TINYEXR_SUCCESS) {
+        const std::string message = err ? err : "";
         FreeEXRErrorMessage(err);
-        FreeEXRHeader(&header);
-        SGL_THROW(fmt::format("Failed to load EXR image!\n{}", err));
+        SGL_THROW("Failed to load EXR image!\n{}", message);
     }
+    // Only free the image after it loaded: on failure, tinyexr frees it without resetting its pointers.
+    SGL_DEFERRED(FreeEXRImage(&image););
 
     auto find_channel_index = [&](const std::string& name) -> int
     {
@@ -2443,9 +2557,6 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
                 return i;
         SGL_THROW(fmt::format("EXR image does not contain channel \"{}\"", name));
     };
-
-    m_width = header.data_window.max_x - header.data_window.min_x + 1;
-    m_height = header.data_window.max_y - header.data_window.min_y + 1;
 
     size_t component_size = DataStruct::type_size(m_component_type);
     size_t pixel_stride = this->bytes_per_pixel();
@@ -2458,25 +2569,51 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
         int channel_index = find_channel_index(field.name);
         const uint8_t* src = image.images[channel_index];
         uint8_t* dst = uint8_data() + field.offset;
-        if (component_size == 2) {
-            for (size_t j = 0; j < m_width * m_height; ++j) {
-                std::memcpy(dst, src, 2);
-                src += 2;
-                dst += pixel_stride;
-            }
-        } else if (component_size == 4) {
-            for (size_t j = 0; j < m_width * m_height; ++j) {
-                std::memcpy(dst, src, 4);
-                src += 4;
+        const ComponentType src_type = exr_component_type(header.pixel_types[channel_index]);
+        if (src_type == m_component_type) {
+            for (size_t j = 0; j < pixel_count; ++j) {
+                std::memcpy(dst, src, component_size);
+                src += component_size;
                 dst += pixel_stride;
             }
         } else {
-            SGL_THROW("Unsupported component size!");
+            // Convert channels stored with another type, with the conversions of OpenEXR.
+            const size_t src_size = DataStruct::type_size(src_type);
+            for (size_t j = 0; j < pixel_count; ++j) {
+                float value;
+                if (src_type == ComponentType::float16) {
+                    uint16_t bits;
+                    std::memcpy(&bits, src, 2);
+                    value = math::float16_to_float32(bits);
+                } else if (src_type == ComponentType::float32) {
+                    std::memcpy(&value, src, 4);
+                } else {
+                    uint32_t v;
+                    std::memcpy(&v, src, 4);
+                    value = float(v);
+                }
+                if (m_component_type == ComponentType::float16) {
+                    const uint16_t bits = math::float32_to_float16(value);
+                    std::memcpy(dst, &bits, 2);
+                } else if (m_component_type == ComponentType::float32) {
+                    std::memcpy(dst, &value, 4);
+                } else {
+                    uint32_t v;
+                    if (src_type == ComponentType::uint32) {
+                        std::memcpy(&v, src, 4);
+                    } else {
+                        // Negative values and NaN become 0, values out of range become UINT_MAX.
+                        v = !(value > 0.f)          ? 0u
+                            : value >= 4294967296.f ? std::numeric_limits<uint32_t>::max()
+                                                    : uint32_t(value);
+                    }
+                    std::memcpy(dst, &v, 4);
+                }
+                src += src_size;
+                dst += pixel_stride;
+            }
         }
     }
-
-    FreeEXRImage(&image);
-    FreeEXRHeader(&header);
 }
 
 void Bitmap::write_exr(Stream* stream, int quality) const
@@ -2582,9 +2719,12 @@ void Bitmap::write_exr(Stream* stream, int quality) const
     uint8_t* memory = nullptr;
     size_t size = SaveEXRImageToMemory(&image, &header, &memory, &err);
     if (size == 0) {
+        const std::string message = err ? err : "";
         FreeEXRErrorMessage(err);
-        SGL_THROW(fmt::format("Failed to save EXR image!\n{}", err));
+        SGL_THROW("Failed to save EXR image!\n{}", message);
     }
+    // tinyexr allocates the encoded image with malloc.
+    SGL_DEFERRED(std::free(memory););
     stream->write(memory, size);
 }
 
@@ -2595,17 +2735,33 @@ static Bitmap::Info read_exr_info(Stream* stream)
     std::vector<std::string> channels;
     Bitmap::Info result{};
 #if SGL_HAS_OPENEXR
-    EXRIStream input(stream);
-    Imf::InputFile file(input);
-    const auto& header = file.header();
-    const auto& exr_channels = header.channels();
-    SGL_CHECK(exr_channels.begin() != exr_channels.end(), "EXR image has no channels");
-    for (auto it = exr_channels.begin(); it != exr_channels.end(); ++it)
-        channels.emplace_back(it.name());
-    const auto type = exr_channels.begin().channel().type;
-    result.component_type = exr_component_type(type);
-    result.width = header.dataWindow().max.x - header.dataWindow().min.x + 1;
-    result.height = header.dataWindow().max.y - header.dataWindow().min.y + 1;
+    // Parse only the header of the first part with OpenEXRCore, reading through the stream. Unlike Imf::InputFile,
+    // this does not read the chunk offset table.
+    EXRCoreInput input{.stream = stream, .offset = stream->tell(), .size = stream->size() - stream->tell()};
+    exr_context_initializer_t init = EXR_DEFAULT_CONTEXT_INITIALIZER;
+    init.error_handler_fn = &EXRCoreInput::handle_error;
+    init.read_fn = &EXRCoreInput::read;
+    init.size_fn = &EXRCoreInput::query_size;
+    init.user_data = &input;
+
+    exr_context_t ctxt = nullptr;
+    SGL_DEFERRED(if (ctxt) exr_finish(&ctxt););
+    const std::string file_name = stream_name(stream);
+    input.check(exr_start_read(&ctxt, file_name.c_str(), &init), "exr_start_read");
+
+    const int part = 0;
+    const exr_attr_chlist_t* exr_channels = nullptr;
+    input.check(exr_get_channels(ctxt, part, &exr_channels), "exr_get_channels");
+    SGL_CHECK(exr_channels && exr_channels->num_channels > 0, "EXR image has no channels");
+    for (int i = 0; i < exr_channels->num_channels; ++i) {
+        const exr_attr_chlist_entry_t& channel = exr_channels->entries[i];
+        channels.emplace_back(channel.name.str, size_t(channel.name.length));
+    }
+    result.component_type = exr_component_type(exr_channels->entries[0].pixel_type);
+    exr_attr_box2i_t data_window;
+    input.check(exr_get_data_window(ctxt, part, &data_window), "exr_get_data_window");
+    result.width = uint32_t(int64_t(data_window.max.x) - data_window.min.x + 1);
+    result.height = uint32_t(int64_t(data_window.max.y) - data_window.min.y + 1);
 #else
     // TinyEXR accepts a header prefix; do not copy the encoded pixel payload.
     std::vector<uint8_t> prefix(8);
@@ -2640,24 +2796,19 @@ static Bitmap::Info read_exr_info(Stream* stream)
     }
     EXRHeader header;
     InitEXRHeader(&header);
+    SGL_DEFERRED(FreeEXRHeader(&header););
     const char* error = nullptr;
     const int status = ParseEXRHeaderFromMemory(&header, &version, prefix.data(), prefix.size(), &error);
     const std::string message = error ? error : "Invalid EXR header";
     FreeEXRErrorMessage(error);
-    try {
-        SGL_CHECK(status == TINYEXR_SUCCESS, "{}", message);
-        SGL_CHECK(header.num_channels > 0, "EXR image has no channels");
-        for (int i = 0; i < header.num_channels; ++i)
-            channels.emplace_back(header.channels[i].name);
-        const int type = header.pixel_types[0];
-        result.component_type = exr_component_type(type);
-        result.width = header.data_window.max_x - header.data_window.min_x + 1;
-        result.height = header.data_window.max_y - header.data_window.min_y + 1;
-    } catch (...) {
-        FreeEXRHeader(&header);
-        throw;
-    }
-    FreeEXRHeader(&header);
+    SGL_CHECK(status == TINYEXR_SUCCESS, "{}", message);
+    SGL_CHECK(header.num_channels > 0, "EXR image has no channels");
+    for (int i = 0; i < header.num_channels; ++i)
+        channels.emplace_back(header.channels[i].name);
+    const int type = header.pixel_types[0];
+    result.component_type = exr_component_type(type);
+    result.width = header.data_window.max_x - header.data_window.min_x + 1;
+    result.height = header.data_window.max_y - header.data_window.min_y + 1;
 #endif
     result.channel_count = narrow_cast<uint32_t>(channels.size());
     result.pixel_format = exr_pixel_format(channels).first;
