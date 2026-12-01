@@ -58,6 +58,7 @@ derivative works thereof, in binary and source code form.
 #include "sgl/core/downsample.h"
 #include "sgl/core/bc_codec.h"
 #include "sgl/core/bc_types.h"
+#include "sgl/core/deferred.h"
 #include "sgl/device/native_formats.h"
 
 #include "sgl/math/float16.h"
@@ -1910,27 +1911,20 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
         init.size_fn = &EXRCoreInput::query_size;
     }
 
-    struct ContextGuard {
-        exr_context_t ctxt{nullptr};
-        ~ContextGuard()
-        {
-            if (ctxt)
-                exr_finish(&ctxt);
-        }
-    } context;
-    exr_result_t start_result = exr_start_read(&context.ctxt, file_name.c_str(), &init);
+    // exr_finish resets the context to null.
+    exr_context_t ctxt = nullptr;
+    SGL_DEFERRED(if (ctxt) exr_finish(&ctxt););
+    exr_result_t start_result = exr_start_read(&ctxt, file_name.c_str(), &init);
     if (start_result != EXR_ERR_SUCCESS && read_by_path) {
         // The path may no longer refer to the open file (renamed or deleted), fall back to reading the stream.
-        if (context.ctxt)
-            exr_finish(&context.ctxt);
-        context.ctxt = nullptr;
+        if (ctxt)
+            exr_finish(&ctxt);
         input.clear_error();
         init.read_fn = &EXRCoreInput::read;
         init.size_fn = &EXRCoreInput::query_size;
-        start_result = exr_start_read(&context.ctxt, file_name.c_str(), &init);
+        start_result = exr_start_read(&ctxt, file_name.c_str(), &init);
     }
     input.check(start_result, "exr_start_read");
-    exr_context_t ctxt = context.ctxt;
 
     // Like Imf::InputFile, read the first part of multi-part files.
     const int part = 0;
@@ -2075,17 +2069,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     auto decode_chunks = [&](thread::blocked_range<int32_t> range)
     {
-        struct DecoderGuard {
-            exr_context_t ctxt;
-            exr_decode_pipeline_t decoder = EXR_DECODE_PIPELINE_INITIALIZER;
-            bool initialized{false};
-            ~DecoderGuard()
-            {
-                if (initialized)
-                    exr_decoding_destroy(ctxt, &decoder);
-            }
-        } guard{ctxt};
-        exr_decode_pipeline_t& decoder = guard.decoder;
+        exr_decode_pipeline_t decoder = EXR_DECODE_PIPELINE_INITIALIZER;
+        bool decoder_initialized = false;
+        SGL_DEFERRED(if (decoder_initialized) exr_decoding_destroy(ctxt, &decoder););
 
         for (int32_t chunk = *range.begin(); chunk != *range.end(); ++chunk) {
             exr_chunk_info_t cinfo;
@@ -2111,9 +2097,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
             uint64_t end = data_end.load(std::memory_order_relaxed);
             while (end < chunk_end && !data_end.compare_exchange_weak(end, chunk_end, std::memory_order_relaxed)) { }
 
-            if (!guard.initialized) {
+            if (!decoder_initialized) {
                 input.check(exr_decoding_initialize(ctxt, part, &cinfo, &decoder), "exr_decoding_initialize");
-                guard.initialized = true;
+                decoder_initialized = true;
             } else {
                 input.check(exr_decoding_update(ctxt, part, &cinfo, &decoder), "exr_decoding_update");
             }
@@ -2502,16 +2488,15 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     EXRHeader header;
     InitEXRHeader(&header);
+    SGL_DEFERRED(FreeEXRHeader(&header););
     const char* err = nullptr;
     if (ParseEXRHeaderFromMemory(&header, &version, memory.get(), size, &err) != TINYEXR_SUCCESS) {
         const std::string message = err ? err : "";
         FreeEXRErrorMessage(err);
         SGL_THROW("Failed to parse EXR header!\n{}", message);
     }
-    if (header.tiled) {
-        FreeEXRHeader(&header);
+    if (header.tiled)
         SGL_THROW("Tiled EXR images are not supported (requires OpenEXR)!");
-    }
 
     // Like OpenEXR, all channels are read with the type of the first channel.
     m_component_type = exr_component_type(header.pixel_types[0]);
@@ -2557,9 +2542,10 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
     if (LoadEXRImageFromMemory(&image, &header, memory.get(), size, &err) != TINYEXR_SUCCESS) {
         const std::string message = err ? err : "";
         FreeEXRErrorMessage(err);
-        FreeEXRHeader(&header);
         SGL_THROW("Failed to load EXR image!\n{}", message);
     }
+    // Only free the image after it loaded: on failure, tinyexr frees it without resetting its pointers.
+    SGL_DEFERRED(FreeEXRImage(&image););
 
     auto find_channel_index = [&](const std::string& name) -> int
     {
@@ -2628,9 +2614,6 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
             }
         }
     }
-
-    FreeEXRImage(&image);
-    FreeEXRHeader(&header);
 }
 
 void Bitmap::write_exr(Stream* stream, int quality) const
@@ -2741,7 +2724,7 @@ void Bitmap::write_exr(Stream* stream, int quality) const
         SGL_THROW("Failed to save EXR image!\n{}", message);
     }
     // tinyexr allocates the encoded image with malloc.
-    std::unique_ptr<uint8_t, decltype(&std::free)> memory_guard(memory, &std::free);
+    SGL_DEFERRED(std::free(memory););
     stream->write(memory, size);
 }
 
@@ -2761,17 +2744,10 @@ static Bitmap::Info read_exr_info(Stream* stream)
     init.size_fn = &EXRCoreInput::query_size;
     init.user_data = &input;
 
-    struct ContextGuard {
-        exr_context_t ctxt{nullptr};
-        ~ContextGuard()
-        {
-            if (ctxt)
-                exr_finish(&ctxt);
-        }
-    } context;
+    exr_context_t ctxt = nullptr;
+    SGL_DEFERRED(if (ctxt) exr_finish(&ctxt););
     const std::string file_name = stream_name(stream);
-    input.check(exr_start_read(&context.ctxt, file_name.c_str(), &init), "exr_start_read");
-    exr_context_t ctxt = context.ctxt;
+    input.check(exr_start_read(&ctxt, file_name.c_str(), &init), "exr_start_read");
 
     const int part = 0;
     const exr_attr_chlist_t* exr_channels = nullptr;
@@ -2820,24 +2796,19 @@ static Bitmap::Info read_exr_info(Stream* stream)
     }
     EXRHeader header;
     InitEXRHeader(&header);
+    SGL_DEFERRED(FreeEXRHeader(&header););
     const char* error = nullptr;
     const int status = ParseEXRHeaderFromMemory(&header, &version, prefix.data(), prefix.size(), &error);
     const std::string message = error ? error : "Invalid EXR header";
     FreeEXRErrorMessage(error);
-    try {
-        SGL_CHECK(status == TINYEXR_SUCCESS, "{}", message);
-        SGL_CHECK(header.num_channels > 0, "EXR image has no channels");
-        for (int i = 0; i < header.num_channels; ++i)
-            channels.emplace_back(header.channels[i].name);
-        const int type = header.pixel_types[0];
-        result.component_type = exr_component_type(type);
-        result.width = header.data_window.max_x - header.data_window.min_x + 1;
-        result.height = header.data_window.max_y - header.data_window.min_y + 1;
-    } catch (...) {
-        FreeEXRHeader(&header);
-        throw;
-    }
-    FreeEXRHeader(&header);
+    SGL_CHECK(status == TINYEXR_SUCCESS, "{}", message);
+    SGL_CHECK(header.num_channels > 0, "EXR image has no channels");
+    for (int i = 0; i < header.num_channels; ++i)
+        channels.emplace_back(header.channels[i].name);
+    const int type = header.pixel_types[0];
+    result.component_type = exr_component_type(type);
+    result.width = header.data_window.max_x - header.data_window.min_x + 1;
+    result.height = header.data_window.max_y - header.data_window.min_y + 1;
 #endif
     result.channel_count = narrow_cast<uint32_t>(channels.size());
     result.pixel_format = exr_pixel_format(channels).first;
