@@ -2527,6 +2527,9 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
 
     m_srgb_gamma = false;
 
+    m_width = header.data_window.max_x - header.data_window.min_x + 1;
+    m_height = header.data_window.max_y - header.data_window.min_y + 1;
+
     log_debug(
         "Reading OpenEXR file \"{}\" ({}x{}, {}, {}) ...",
         stream_name(stream),
@@ -2554,9 +2557,6 @@ void Bitmap::read_exr(Stream* stream, const ReadOptions& options)
                 return i;
         SGL_THROW(fmt::format("EXR image does not contain channel \"{}\"", name));
     };
-
-    m_width = header.data_window.max_x - header.data_window.min_x + 1;
-    m_height = header.data_window.max_y - header.data_window.min_y + 1;
 
     size_t component_size = DataStruct::type_size(m_component_type);
     size_t pixel_stride = this->bytes_per_pixel();
