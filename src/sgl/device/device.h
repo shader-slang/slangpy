@@ -965,15 +965,23 @@ private:
     Slang::ComPtr<rhi::IDevice> m_rhi_device;
     Slang::ComPtr<rhi::ICommandQueue> m_rhi_graphics_queue;
 
+    /// Fence tracking command submission. Only signaled by the device queue.
     ref<Fence> m_global_fence;
+
+    /// Fence used to synchronize CUDA work to the device (see sync_to_cuda). Only signaled by CUDA.
+    /// Kept separate from the global fence because CUDA signals are not ordered with device submissions.
+    ref<Fence> m_cuda_to_device_fence;
 
     /// One list per open retain scope (see begin_retain_command_buffers), innermost last.
     std::vector<std::vector<ref<CommandBuffer>>> m_retained_command_buffers;
 
-    // Imported buffers and the semaphore must be released before the CUDA context.
+    // Imported buffers and the semaphores must be released before the CUDA context.
     bool m_supports_cuda_interop{false};
     ref<cuda::Device> m_cuda_device;
+    /// CUDA semaphore for m_global_fence (CUDA waits on device submissions).
     ref<cuda::ExternalSemaphore> m_cuda_semaphore;
+    /// CUDA semaphore for m_cuda_to_device_fence (device waits on CUDA work).
+    ref<cuda::ExternalSemaphore> m_cuda_to_device_semaphore;
 
     Slang::ComPtr<slang::IGlobalSession> m_global_session;
     ref<HotReload> m_hot_reload;

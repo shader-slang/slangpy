@@ -10,3 +10,13 @@ void main(uint3 tid: SV_DispatchThreadID)
 {
     c[tid.x] = a[tid.x] + b[tid.x];
 }
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void busy_loop(uint3 tid: SV_DispatchThreadID, uniform uint iterations, uniform RWStructuredBuffer<uint> result)
+{
+    uint value = tid.x;
+    for (uint i = 0; i < iterations; i++)
+        value = value * 1664525u + 1013904223u;
+    result[tid.x] = value;
+}

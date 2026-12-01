@@ -3776,7 +3776,14 @@ static const char *mkd_doc_sgl_Device_m_command_recording_submitted_callbacks = 
 
 static const char *mkd_doc_sgl_Device_m_cuda_device = R"doc()doc";
 
-static const char *mkd_doc_sgl_Device_m_cuda_semaphore = R"doc()doc";
+static const char *mkd_doc_sgl_Device_m_cuda_semaphore = R"doc(CUDA semaphore for m_global_fence (CUDA waits on device submissions).)doc";
+
+static const char *mkd_doc_sgl_Device_m_cuda_to_device_fence =
+R"doc(Fence used to synchronize CUDA work to the device (see sync_to_cuda).
+Only signaled by CUDA. Kept separate from the global fence because
+CUDA signals are not ordered with device submissions.)doc";
+
+static const char *mkd_doc_sgl_Device_m_cuda_to_device_semaphore = R"doc(CUDA semaphore for m_cuda_to_device_fence (device waits on CUDA work).)doc";
 
 static const char *mkd_doc_sgl_Device_m_debug_logger = R"doc()doc";
 
@@ -3792,7 +3799,7 @@ static const char *mkd_doc_sgl_Device_m_device_close_callbacks = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_m_features = R"doc()doc";
 
-static const char *mkd_doc_sgl_Device_m_global_fence = R"doc()doc";
+static const char *mkd_doc_sgl_Device_m_global_fence = R"doc(Fence tracking command submission. Only signaled by the device queue.)doc";
 
 static const char *mkd_doc_sgl_Device_m_global_session = R"doc()doc";
 

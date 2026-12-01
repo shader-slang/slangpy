@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import pytest
+import time
 from pathlib import Path
 import numpy as np
 
@@ -101,6 +102,72 @@ def test_torch_interop(device_type: spy.DeviceType):
 
     # Check result
     assert torch.all(c == a + b)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_sync_to_cuda_keeps_submits_pending(device_type: spy.DeviceType):
+    """
+    sync_to_cuda must not make device submissions that are still in flight appear finished.
+
+    CUDA signals are not ordered with device submissions. If CUDA signaled the same fence that
+    tracks device submissions, a signal on an idle CUDA stream would advance it past a long
+    running submission.
+    """
+    if device_type == spy.DeviceType.cuda:
+        pytest.skip("Not tested with CUDA device")
+    if device_type == spy.DeviceType.metal:
+        pytest.skip("Not supported Metal device")
+    try:
+        import torch
+    except ImportError:
+        pytest.skip("torch is not installed")
+
+    device = helpers.get_torch_device(device_type)
+
+    if not device.supports_cuda_interop:
+        pytest.skip(f"CUDA interop is not supported on this device type {device_type}")
+
+    kernel = device.create_compute_kernel(
+        device.load_program("test_torch_interop.slang", ["busy_loop"])
+    )
+    result = device.create_buffer(size=32 * 4, usage=spy.BufferUsage.unordered_access)
+
+    def submit_busy_loop(iterations: int) -> int:
+        encoder = device.create_command_encoder()
+        kernel.dispatch(
+            thread_count=[32, 1, 1],
+            command_encoder=encoder,
+            iterations=iterations,
+            result=result,
+        )
+        return device.submit_command_buffer(encoder.finish())
+
+    # Find an iteration count for which the submission runs long enough to still be
+    # in flight after the CUDA signal executed.
+    target_seconds = 0.3
+    max_iterations = 1 << 30
+    iterations = 1 << 12
+    while True:
+        start = time.perf_counter()
+        device.wait_for_submit(submit_busy_loop(iterations))
+        elapsed = time.perf_counter() - start
+        if elapsed >= target_seconds:
+            break
+        if iterations >= max_iterations:
+            pytest.skip("Could not create a long running submission")
+        scale = min(64, max(2, int(target_seconds / max(elapsed, 1e-4))))
+        iterations = min(max_iterations, iterations * scale)
+
+    submit_id = submit_busy_loop(iterations)
+
+    # Signal from CUDA on its (idle) stream and wait until the signal executed.
+    device.sync_to_cuda()
+    torch.cuda.synchronize()
+
+    assert not device.is_submit_finished(submit_id)
+
+    device.wait_for_submit(submit_id)
+    assert device.is_submit_finished(submit_id)
 
 
 if __name__ == "__main__":
