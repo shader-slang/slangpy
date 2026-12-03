@@ -74,6 +74,8 @@ namespace {
 
         SLANG_NO_THROW TaskGroupHandle SLANG_MCALL createTaskGroup() override { return new TaskGroup{this}; }
 
+        SLANG_NO_THROW uint32_t SLANG_MCALL getWorkerCount() override { return ::pool_size(m_pool); }
+
         SLANG_NO_THROW void SLANG_MCALL waitAndReleaseTaskGroup(TaskGroupHandle group) override
         {
             SGL_ASSERT(group);

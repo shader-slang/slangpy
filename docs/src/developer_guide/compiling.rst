@@ -257,7 +257,7 @@ The following table lists the available configuration options:
       - Disable asserts
     * - ``SGL_ENABLE_PCH``
       - ``OFF``
-      - Enable precompiled headers
+      - Enable precompiled headers (also enables them for slang-rhi)
     * - ``SGL_ENABLE_ASAN``
       - ``OFF``
       - Enable AddressSanitizer (Clang only)
