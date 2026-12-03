@@ -28,6 +28,9 @@ target_sources(sgl PRIVATE
     core/data_type.h
     core/dds_file.cpp
     core/dds_file.h
+    core/deferred.h
+    core/downsample.cpp
+    core/downsample.h
     core/enum.h
     core/error.cpp
     core/error.h
@@ -37,6 +40,8 @@ target_sources(sgl PRIVATE
     core/file_system_watcher.h
     core/format.h
     core/fwd.h
+    core/glfw.cpp
+    core/glfw.h
     core/hash.h
     core/input.cpp
     core/input.h

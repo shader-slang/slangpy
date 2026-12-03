@@ -4,14 +4,124 @@
 
 #include "sgl/core/macros.h"
 
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
 
 namespace sgl::math {
 
-SGL_API uint16_t float32_to_float16(float value);
-SGL_API float float16_to_float32(uint16_t value);
+// Conversions between float32 and float16 (IEEE 754 binary16).
+//
+// All conversion paths (scalar, bulk, hardware and software) produce bit-identical results:
+// - float32 -> float16 rounds to nearest even. Overflow produces infinity.
+// - float16 denormals are fully supported in both directions.
+// - NaNs are quieted and their payload is preserved (truncated to the upper bits when narrowing), matching the
+//   behavior of x86 F16C (VCVTPS2PH/VCVTPH2PS) and ARMv8 FCVT.
+// These guarantees assume the default floating-point environment (round to nearest, exceptions masked,
+// ARM64 default-NaN mode off). sgl never changes it.
+
+/// Portable float32 -> float16 conversion (round to nearest even). Prefer float32_to_float16().
+/// Based on "float_to_half_fast3_rtne" by Fabian Giesen (public domain).
+[[nodiscard]] inline uint16_t float32_to_float16_soft(float value) noexcept
+{
+    constexpr uint32_t f32_infinity = 255u << 23;
+    constexpr uint32_t f16_max = (127u + 16u) << 23;                           // 2^16: first value rounding to infinity
+    constexpr uint32_t f16_min_normal = 113u << 23;                            // 2^-14: smallest float16 normal
+    constexpr uint32_t denorm_magic = ((127u - 15u) + (23u - 10u) + 1u) << 23; // 0.5f
+
+    uint32_t bits = std::bit_cast<uint32_t>(value);
+    const uint32_t sign = bits & 0x80000000u;
+    bits ^= sign;
+
+    uint32_t result;
+    if (bits >= f16_max) {
+        // Infinity, NaN (quiet it and keep the upper payload bits), or overflow to infinity.
+        result = bits > f32_infinity ? (0x7e00u | ((bits >> 13) & 0x3ffu)) : 0x7c00u;
+    } else if (bits < f16_min_normal) {
+        // Denormal or zero result. Adding 0.5 aligns the 10 mantissa bits at the bottom of the float and
+        // performs the round to nearest even in the floating-point adder.
+        const float f = std::bit_cast<float>(bits) + std::bit_cast<float>(denorm_magic);
+        result = std::bit_cast<uint32_t>(f) - denorm_magic;
+    } else {
+        // Normal result. Rebias the exponent and round to nearest even. A mantissa carry correctly
+        // propagates into the exponent (and up to infinity).
+        const uint32_t mant_odd = (bits >> 13) & 1u;
+        bits += ((15u - 127u) << 23) + 0xfffu + mant_odd;
+        result = bits >> 13;
+    }
+    return static_cast<uint16_t>(result | (sign >> 16));
+}
+
+/// Portable float16 -> float32 conversion (exact). Prefer float16_to_float32().
+/// Based on "half_to_float" by Fabian Giesen (public domain).
+[[nodiscard]] inline float float16_to_float32_soft(uint16_t value) noexcept
+{
+    constexpr uint32_t shifted_exp = 0x7c00u << 13;
+    constexpr uint32_t magic = 113u << 23; // 2^-14
+
+    uint32_t bits = (uint32_t(value) & 0x7fffu) << 13; // exponent and mantissa
+    const uint32_t exp = bits & shifted_exp;
+    bits += (127u - 15u) << 23; // rebias exponent
+
+    if (exp == shifted_exp) {
+        // Infinity or NaN: extra exponent adjust, and quiet NaNs.
+        bits += (128u - 16u) << 23;
+        if (bits & 0x7fffffu)
+            bits |= 0x400000u;
+    } else if (exp == 0) {
+        // Zero or denormal: renormalize via floating-point subtraction (exact).
+        bits += 1u << 23;
+        bits = std::bit_cast<uint32_t>(std::bit_cast<float>(bits) - std::bit_cast<float>(magic));
+    }
+
+    bits |= (uint32_t(value) & 0x8000u) << 16; // sign
+    return std::bit_cast<float>(bits);
+}
+
+// On x86-64 the scalar conversions intentionally use the software path. F16C requires runtime CPU
+// dispatch (it is not part of the x86-64 baseline), which only pays off for the bulk conversions below.
+#if SGL_ARM64 && !SGL_MSVC
+#define SGL_FLOAT16_NATIVE 1
+#else
+#define SGL_FLOAT16_NATIVE 0
+#endif
+
+/// Convert a float32 value to float16 bits (round to nearest even).
+[[nodiscard]] inline uint16_t float32_to_float16(float value) noexcept
+{
+#if SGL_FLOAT16_NATIVE
+    // ARMv8 has native half-precision conversion (FCVT).
+    return std::bit_cast<uint16_t>(static_cast<__fp16>(value));
+#else
+    return float32_to_float16_soft(value);
+#endif
+}
+
+/// Convert float16 bits to a float32 value (exact).
+[[nodiscard]] inline float float16_to_float32(uint16_t value) noexcept
+{
+#if SGL_FLOAT16_NATIVE
+    return static_cast<float>(std::bit_cast<__fp16>(value));
+#else
+    return float16_to_float32_soft(value);
+#endif
+}
+
+/// Convert an array of float32 values to float16 bits (round to nearest even).
+/// Uses F16C on x86-64 when supported by the CPU.
+/// @param dst Destination array of float16 bits.
+/// @param src Source array of float32 values. Must not overlap with @p dst.
+/// @param count Number of values to convert.
+SGL_API void float32_to_float16(uint16_t* dst, const float* src, size_t count) noexcept;
+
+/// Convert an array of float16 bits to float32 values (exact).
+/// Uses F16C on x86-64 when supported by the CPU.
+/// @param dst Destination array of float32 values.
+/// @param src Source array of float16 bits. Must not overlap with @p dst.
+/// @param count Number of values to convert.
+SGL_API void float16_to_float32(float* dst, const uint16_t* src, size_t count) noexcept;
 
 struct float16_t {
     float16_t() = default;

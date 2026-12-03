@@ -912,7 +912,7 @@ ref<ShaderObject> Device::create_root_shader_object(const ShaderProgram* shader_
         this
     );
 
-    ref<ShaderObject> shader_object = make_ref<ShaderObject>(ref<Device>(this), rhi_shader_object);
+    ref<ShaderObject> shader_object = make_ref<ShaderObject>(ref<Device>(this), std::move(rhi_shader_object));
 
     // Bind the debug printer to the new shader object, if enabled.
     if (m_debug_printer)
@@ -923,14 +923,18 @@ ref<ShaderObject> Device::create_root_shader_object(const ShaderProgram* shader_
 
 ref<ShaderObject> Device::create_shader_object(const TypeLayoutReflection* type_layout)
 {
+    SGL_CHECK_NOT_NULL(type_layout);
+    auto* layout = type_layout->get_slang_type_layout();
+    auto* component = type_layout->slang_component_type();
+    SGL_CHECK(component, "The type layout must have an owning Slang component");
+
     Slang::ComPtr<rhi::IShaderObject> rhi_shader_object;
     SLANG_RHI_CALL(
-        m_rhi_device
-            ->createShaderObjectFromTypeLayout(type_layout->get_slang_type_layout(), rhi_shader_object.writeRef()),
+        m_rhi_device->createShaderObjectFromTypeLayout(component, layout, rhi_shader_object.writeRef()),
         this
     );
 
-    return make_ref<ShaderObject>(ref<Device>(this), rhi_shader_object);
+    return make_ref<ShaderObject>(ref<Device>(this), std::move(rhi_shader_object));
 }
 
 ref<ShaderObject> Device::create_shader_object(ReflectionCursor cursor)
@@ -1091,6 +1095,13 @@ uint64_t Device::submit_command_buffers(
     for (CommandBuffer* command_buffer : command_buffers)
         command_buffer->_notify_submitted(submit_id);
 
+    // Keep the command buffers alive if a retain scope is open.
+    if (!m_retained_command_buffers.empty()) {
+        auto& retained = m_retained_command_buffers.back();
+        for (CommandBuffer* command_buffer : command_buffers)
+            retained.push_back(ref<CommandBuffer>(command_buffer));
+    }
+
     // Handle CUDA interop.
     if (m_supports_cuda_interop && needs_cuda_sync) {
         sync_to_device(cuda_stream_ptr);
@@ -1110,6 +1121,27 @@ uint64_t Device::submit_command_buffer(CommandBuffer* command_buffer, CommandQue
 {
     CommandBuffer* command_buffers[] = {command_buffer};
     return submit_command_buffers(command_buffers, {}, {}, {}, {}, queue, cuda_stream);
+}
+
+void Device::begin_retain_command_buffers()
+{
+    m_retained_command_buffers.emplace_back();
+}
+
+std::vector<ref<CommandBuffer>> Device::end_retain_command_buffers()
+{
+    SGL_CHECK(
+        !m_retained_command_buffers.empty(),
+        "end_retain_command_buffers called without a matching begin_retain_command_buffers."
+    );
+    std::vector<ref<CommandBuffer>> retained = std::move(m_retained_command_buffers.back());
+    m_retained_command_buffers.pop_back();
+    // An enclosing scope retains what its inner scopes retained.
+    if (!m_retained_command_buffers.empty()) {
+        auto& outer = m_retained_command_buffers.back();
+        outer.insert(outer.end(), retained.begin(), retained.end());
+    }
+    return retained;
 }
 
 bool Device::is_submit_finished(uint64_t id)

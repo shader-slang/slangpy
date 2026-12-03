@@ -55,6 +55,29 @@ def load_test_module(device_type: DeviceType):
     return Module.load_from_file(device, "test_torchintegration.slang")
 
 
+@requires_cuda
+@pytest.mark.parametrize("device_type", DEVICE_TYPES)
+@pytest.mark.parametrize("dtype", [torch.uint8, torch.uint16, torch.uint32, torch.uint64])
+def test_unsigned_tensor_round_trip(device_type: DeviceType, dtype: torch.dtype) -> None:
+    if device_type == DeviceType.d3d12 and dtype == torch.uint8:
+        pytest.skip("DXC does not support uint8_t structured buffers")
+    module = load_test_module(device_type)
+    bits = torch.iinfo(dtype).bits
+    values = torch.tensor([0, 1, 1 << (bits - 1), (1 << bits) - 1], dtype=dtype, device="cuda")
+    result = torch.empty_like(values)
+
+    module.copy_unsigned(values, result)
+
+    assert result.dtype == dtype
+    torch.testing.assert_close(result, values)
+
+    allocated = module.unsigned_identity(values)
+    assert isinstance(allocated, torch.Tensor)
+    assert allocated.dtype == dtype
+    assert allocated.shape == values.shape
+    torch.testing.assert_close(allocated, values)
+
+
 def compare_tensors(a: torch.Tensor, b: torch.Tensor):
     assert a.shape == b.shape, f"Tensor shape {a.shape} does not match expected shape {b.shape}"
     err = torch.max(torch.abs(a - b)).item()
@@ -75,6 +98,9 @@ def setup_bridge_mode(torch_bridge_mode: str):
         (torch.empty((1,), dtype=torch.float16).cuda(), "D1,S5,V1"),
         (torch.empty((1,), dtype=torch.bfloat16).cuda(), "D1,S15,V1"),
         (torch.empty((1,), dtype=torch.int32).cuda(), "D1,S3,V1"),
+        (torch.empty((1,), dtype=torch.uint16).cuda(), "D1,S27,V1"),
+        (torch.empty((1,), dtype=torch.uint32).cuda(), "D1,S28,V1"),
+        (torch.empty((1,), dtype=torch.uint64).cuda(), "D1,S29,V1"),
         (torch.empty((1,), dtype=torch.uint8).cuda(), "D1,S0,V1"),
         (torch.empty((1, 1, 1), dtype=torch.uint8).cuda(), "D3,S0,V111"),
     ],
@@ -376,8 +402,6 @@ def test_add_values_fail(
 @pytest.mark.parametrize("device_type", DEVICE_TYPES)
 @pytest.mark.parametrize("extra_dims", [0, 1, 3])
 def test_add_vectors_generic_explicit(device_type: DeviceType, extra_dims: int):
-    pytest.skip("Crashes due to Slang compiler bug (#940)")
-
     module = load_test_module(device_type)
 
     extra_shape = (5,) * extra_dims
@@ -509,7 +533,6 @@ def test_polynomial_outparam(device_type: DeviceType):
     compare_tensors(2 * a * x + b, x.grad)  # type: ignore
 
 
-# Enable the vectors+arrays tests to reproduce compiler bugs
 POLYNOMIAL_TESTS = [
     ("polynomial", ()),
     ("polynomial_vectors", (3,)),
@@ -537,9 +560,6 @@ def test_polynomials(
     func_name = func_and_shape[0]
     val_shape = func_and_shape[1]
     extra_shape = (5,) * extra_dims
-
-    if func_name == "polynomial_vectors":
-        pytest.skip("Slang compiler bug: vector polynomial derivatives return 0 (#940)")
 
     if len(extra_shape + val_shape) == 0:
         pytest.skip("No shape to test")
