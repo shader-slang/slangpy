@@ -64,6 +64,8 @@ if(SGL_HAS_GLFW)
     set(GLFW_BUILD_TESTS OFF)
     set(GLFW_BUILD_DOCS OFF)
     set(GLFW_INSTALL OFF)
+    # GLFW 3.4 builds Wayland support by default. Keep the X11-only build that the dependency check above matches.
+    set(GLFW_BUILD_WAYLAND OFF)
     add_subdirectory(glfw)
 endif()
 
