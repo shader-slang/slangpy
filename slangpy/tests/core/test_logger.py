@@ -8,6 +8,7 @@ import slangpy as spy
 from slangpy import (
     Logger,
     LoggerOutput,
+    CaptureLoggerOutput,
     ConsoleLoggerOutput,
     FileLoggerOutput,
     LogLevel,
@@ -211,6 +212,31 @@ def test_calldata_logging_isolates_output_failures() -> None:
     assert first.calls == 6
     assert second.calls == 6
     assert len(healthy.messages) == 6
+
+
+def test_capture_logger_output():
+    logger = Logger(level=LogLevel.debug, name="test", use_default_outputs=False)
+    output = CaptureLoggerOutput()
+    logger.add_output(output)
+    assert output.level == LogLevel.warn
+
+    logger.info("ignored")
+    logger.warn("first")
+    logger.error("second")
+
+    assert output.take() == ["first", "second"]
+    assert output.take() == []
+
+
+def test_capture_logger_output_level():
+    logger = Logger(level=LogLevel.debug, name="test", use_default_outputs=False)
+    output = CaptureLoggerOutput(level=LogLevel.info)
+    logger.add_output(output)
+
+    logger.debug("ignored")
+    logger.info("kept")
+
+    assert output.take() == ["kept"]
 
 
 if __name__ == "__main__":

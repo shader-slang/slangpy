@@ -9,6 +9,9 @@ SlangPy uses a `semantic versioning <http://semver.org>`__ policy for its API.
 
 Unreleased
 ----------
+- Add ``CaptureLoggerOutput``, a logger output that records messages in memory
+  without calling into Python. A Python ``LoggerOutput`` deadlocks when worker
+  threads log while a native call holds the GIL; this output does not.
 - Make failed assertions print to ``stderr`` and call ``abort()``, including when
   Python is active. Fall back to a minimal diagnostic if formatting or stack trace
   collection fails. Assertion reporting remains ``noexcept``.

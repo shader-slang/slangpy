@@ -4407,6 +4407,34 @@ Args:
 
 )doc";
 
+static const char *mkd_doc_sgl_CaptureLoggerOutput =
+R"doc(Logger output that records messages in memory.
+
+Messages are stored without calling into Python, so this output can be
+attached from Python while a native call that holds the GIL waits for
+worker threads that log. A Python implementation of LoggerOutput needs
+the GIL to run and deadlocks in that situation.)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_CaptureLoggerOutput =
+R"doc(Parameter ``level``:
+    Messages below this level are ignored.)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_level = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_level = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_messages = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_mutex = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_take =
+R"doc(Return the messages recorded since the previous call, in the order
+they were logged, and clear them.)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_to_string = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_write = R"doc()doc";
+
 static const char *mkd_doc_sgl_FileLoggerOutput = R"doc(Logger output that writes to a file.)doc";
 
 static const char *mkd_doc_sgl_FileLoggerOutput_FileLoggerOutput = R"doc()doc";

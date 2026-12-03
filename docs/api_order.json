@@ -31,6 +31,7 @@
         "slangpy.LoggerOutput",
         "slangpy.ConsoleLoggerOutput",
         "slangpy.FileLoggerOutput",
+        "slangpy.CaptureLoggerOutput",
         "slangpy.DebugConsoleLoggerOutput",
         "slangpy\\.log[\\w]*"
     ],
