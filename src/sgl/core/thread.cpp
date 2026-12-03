@@ -38,7 +38,12 @@ namespace {
         SLANG_NO_THROW uint32_t SLANG_MCALL addRef() override { return 2; }
         SLANG_NO_THROW uint32_t SLANG_MCALL release() override { return 2; }
 
-        SLANG_NO_THROW uint32_t SLANG_MCALL getWorkerCount() override { return ::pool_size(m_pool); }
+        SLANG_NO_THROW uint32_t SLANG_MCALL getWorkerCount() override
+        {
+            // pool_size() includes the calling thread, getWorkerCount() does not.
+            uint32_t size = ::pool_size(m_pool);
+            return size > 0 ? size - 1 : 0;
+        }
 
         SLANG_NO_THROW rhi::ITaskPool::TaskHandle SLANG_MCALL
         submitTask(void (*func)(void*), void* payload, void (*payload_deleter)(void*), TaskGroupHandle group) override
