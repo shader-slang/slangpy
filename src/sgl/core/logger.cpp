@@ -11,6 +11,7 @@
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 #if SGL_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
@@ -149,6 +150,31 @@ void FileLoggerOutput::write(LogLevel level, const std::string_view module, cons
 std::string FileLoggerOutput::to_string() const
 {
     return fmt::format("FileLoggerOutput(path=\"{}\")", m_path);
+}
+
+CaptureLoggerOutput::CaptureLoggerOutput(LogLevel level)
+    : m_level(level)
+{
+}
+
+void CaptureLoggerOutput::write(LogLevel level, const std::string_view module, const std::string_view msg)
+{
+    SGL_UNUSED(module);
+    if (level < m_level)
+        return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_messages.emplace_back(msg);
+}
+
+std::vector<std::string> CaptureLoggerOutput::take()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return std::exchange(m_messages, {});
+}
+
+std::string CaptureLoggerOutput::to_string() const
+{
+    return fmt::format("CaptureLoggerOutput(level={})", int(m_level));
 }
 
 void DebugConsoleLoggerOutput::write(LogLevel level, const std::string_view module, const std::string_view msg)
