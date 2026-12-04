@@ -604,7 +604,9 @@ void Window::process_events()
     glfw_window();
     glfwPollEvents();
     update_normal_placement();
-    poll_gamepad_input();
+    // GLFW initializes joystick support on first use, which can take 100+ ms. Only poll gamepads if someone listens.
+    if (m_on_gamepad_event || m_on_gamepad_state)
+        poll_gamepad_input();
 }
 
 void Window::set_cursor_mode(CursorMode mode)
