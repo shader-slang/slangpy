@@ -9,6 +9,10 @@ SlangPy uses a `semantic versioning <http://semver.org>`__ policy for its API.
 
 Unreleased
 ----------
+- ``TextureLoader`` decodes 16-bit integer images to linear when sRGB is requested
+  (``SRGBMode.srgb``, or ``SRGBMode.automatic`` with an sRGB-tagged bitmap). There is no
+  16-bit sRGB texture format, so the request was previously ignored and the encoded
+  values were uploaded as if linear. The texture stays 16-bit; alpha is unchanged.
 - Add ``CaptureLoggerOutput``, a logger output that records messages in memory
   without calling into Python. A Python ``LoggerOutput`` deadlocks when worker
   threads log while a native call holds the GIL; this output does not.

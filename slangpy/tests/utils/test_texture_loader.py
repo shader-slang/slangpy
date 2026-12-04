@@ -297,6 +297,47 @@ def test_expand_luminance_to_rgba(
         np.testing.assert_array_equal(scalar.to_numpy(), values)
 
 
+def _srgb_to_linear_unorm16(encoded: np.ndarray) -> np.ndarray:
+    value = encoded.astype(np.float64) / 65535.0
+    linear = np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055) ** 2.4)
+    return np.rint(linear * 65535.0)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+@pytest.mark.parametrize("from_file", [False, True])
+def test_srgb_16bit_is_decoded_to_linear(
+    tmp_path: Path, device_type: spy.DeviceType, from_file: bool
+) -> None:
+    """No 16-bit sRGB texture format exists, so sRGB 16-bit images are decoded to linear on load."""
+    device = helpers.get_device(type=device_type)
+    encoded = np.array([[[0, 16384, 32768, 65535], [65535, 49152, 8192, 20000]]], dtype=np.uint16)
+    source: Bitmap | Path = Bitmap(encoded, pixel_format=PixelFormat.rgba, srgb_gamma=True)
+    if from_file:
+        path = tmp_path / "srgb16.png"
+        source.write(path)
+        source = path
+
+    loader = TextureLoader(device)
+    linear = loader.load_texture(source, options={"srgb_mode": spy.SRGBMode.linear})
+    assert linear.format == Format.rgba16_unorm
+    np.testing.assert_array_equal(linear.to_numpy(), encoded)
+
+    decoded = loader.load_texture(source, options={"srgb_mode": spy.SRGBMode.srgb})
+    assert decoded.format == Format.rgba16_unorm
+    expected = encoded.astype(np.float64)
+    expected[..., :3] = _srgb_to_linear_unorm16(encoded[..., :3])
+    # Alpha is not colour and stays as stored.
+    np.testing.assert_allclose(decoded.to_numpy(), expected, atol=1)
+
+    if not from_file:
+        # Automatic mode follows the bitmap's own sRGB flag.
+        automatic = loader.load_texture(source, options={"srgb_mode": spy.SRGBMode.automatic})
+        np.testing.assert_allclose(automatic.to_numpy(), expected, atol=1)
+        untagged = Bitmap(encoded, pixel_format=PixelFormat.rgba, srgb_gamma=False)
+        unchanged = loader.load_texture(untagged, options={"srgb_mode": spy.SRGBMode.automatic})
+        np.testing.assert_array_equal(unchanged.to_numpy(), encoded)
+
+
 DECODE_TO_RGBA_CASES = [
     ("png", PixelFormat.y, np.uint8),
     ("png", PixelFormat.ya, np.uint8),
@@ -632,11 +673,16 @@ def test_srgb_mode(
     texture = TextureLoader(device).load_texture(bitmap, options)
     assert bitmap.srgb_gamma is source_srgb
     np.testing.assert_array_equal(np.asarray(bitmap).reshape(data.shape), data)
+    srgb = srgb_mode == spy.SRGBMode.srgb or (srgb_mode == spy.SRGBMode.automatic and source_srgb)
     expected = np.empty((2, 2, 4), dtype=dtype)
     expected[..., :3] = data[..., :1] if channels <= 2 else data[..., :3]
     expected[..., 3] = data[..., -1] if channels in (2, 4) else 255 * scale
-    np.testing.assert_array_equal(texture.to_numpy(), expected)
-    srgb = srgb_mode == spy.SRGBMode.srgb or (srgb_mode == spy.SRGBMode.automatic and source_srgb)
+    if srgb and dtype == np.uint16:
+        # 16-bit sRGB has no texture format, so colour is decoded to linear on load; alpha is unchanged.
+        expected[..., :3] = _srgb_to_linear_unorm16(expected[..., :3])
+        np.testing.assert_allclose(texture.to_numpy(), expected, atol=1)
+    else:
+        np.testing.assert_array_equal(texture.to_numpy(), expected)
     assert texture.format == (
         Format.rgba32_float
         if dtype == np.float32
