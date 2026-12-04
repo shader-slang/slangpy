@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include "nanobind.h"
+#include "sgl/core/blocking_wait.h"
 #include "sgl/core/platform.h"
 #include "sgl/core/thread.h"
 
@@ -98,6 +99,23 @@ NB_MODULE(slangpy_ext, m_)
 
     sgl::static_init();
     sgl::platform::set_python_active(true);
+
+    // Release the GIL while sgl blocks on another thread (currently: waiting for slang module prefetching to end).
+    // The prefetch worker needs the GIL, as reference counting of Python-owned objects (device, session) acquires it.
+    // Waiting for the worker while holding the GIL would deadlock. The wait happens implicitly from many entry points
+    // (load_module, link_program, global_session, ...), so releasing the GIL in the bindings cannot cover it.
+    sgl::set_blocking_wait_hook(
+        [](void (*wait)(void*), void* user)
+        {
+            // Threads without a Python thread state never hold the GIL.
+            if (Py_IsInitialized() && PyGILState_GetThisThreadState() && PyGILState_Check()) {
+                nb::gil_scoped_release release;
+                wait(user);
+            } else {
+                wait(user);
+            }
+        }
+    );
 
     // Try to load slangpy_torch for fast PyTorch tensor access.
     // If not installed, falls back to slower Python API path.

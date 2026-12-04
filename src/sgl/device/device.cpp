@@ -428,6 +428,13 @@ void Device::init()
         .add_default_include_paths = true,
         .cache_path = !m_module_cache_path.empty() ? std::optional(m_module_cache_path) : std::nullopt,
     });
+
+    // The default session prefetches modules on a background thread until it is first used. While prefetching is
+    // possible, the background thread may use the device's Slang global session, so this must be its last use in
+    // device initialization.
+    m_slang_session->enable_prefetch();
+    for (const std::string& module_name : m_desc.prefetch_modules)
+        m_slang_session->prefetch_module(module_name);
 }
 
 void Device::publish()
@@ -542,6 +549,15 @@ std::exception_ptr Device::shutdown(bool notify_callbacks) noexcept
                 error = std::current_exception();
         }
     };
+
+    // Stop prefetching slang modules before anything is released.
+    attempt(
+        [&]
+        {
+            if (m_slang_session)
+                m_slang_session->_stop_prefetch();
+        }
+    );
 
     // Initialization may have submitted debug-printer commands before failing.
     attempt(
@@ -832,9 +848,22 @@ void Device::convert_coop_vec_matrix(
 
 ref<SlangSession> Device::create_slang_session(SlangSessionDesc desc)
 {
+    // The new session uses the device's Slang global session, which the default session's prefetching may use.
+    if (m_slang_session)
+        m_slang_session->_finish_prefetch();
+
     ref<SlangSession> session(new SlangSession(ref<Device>(this), std::move(desc)));
     session->init();
     return session;
+}
+
+slang::IGlobalSession* Device::global_session() const
+{
+    // The default session's prefetching may use the global session.
+    if (m_slang_session)
+        m_slang_session->_finish_prefetch();
+
+    return m_global_session;
 }
 
 void Device::reload_all_programs()
@@ -860,6 +889,30 @@ ref<refl::Layout> Device::reload_builtin_layout()
     ref<SlangModule> module = load_module("slangpy");
     m_builtin_layout->on_hot_reload(module->layout());
     return m_builtin_layout;
+}
+
+void Device::prefetch_module(std::string_view module_name)
+{
+    m_slang_session->prefetch_module(module_name);
+}
+
+void Device::prefetch_module_from_source(
+    std::string_view module_name,
+    std::string_view source,
+    std::optional<std::filesystem::path> path
+)
+{
+    m_slang_session->prefetch_module_from_source(module_name, source, std::move(path));
+}
+
+bool Device::is_prefetching() const
+{
+    return m_slang_session->is_prefetching();
+}
+
+void Device::wait_for_prefetch()
+{
+    m_slang_session->wait_for_prefetch();
 }
 
 ref<SlangModule> Device::load_module(std::string_view module_name)

@@ -70,6 +70,7 @@ SGL_DICT_TO_DESC_FIELD(enable_compilation_reports, bool)
 SGL_DICT_TO_DESC_FIELD(pipeline_compilation_mode, PipelineCompilationMode)
 SGL_DICT_TO_DESC_FIELD(adapter_luid, AdapterLUID)
 SGL_DICT_TO_DESC_FIELD(compiler_options, SlangCompilerOptions)
+SGL_DICT_TO_DESC_FIELD(prefetch_modules, std::vector<std::string>)
 SGL_DICT_TO_DESC_FIELD(module_cache_path, std::filesystem::path)
 SGL_DICT_TO_DESC_FIELD(shader_cache_path, std::filesystem::path)
 SGL_DICT_TO_DESC_FIELD(shader_cache_size, size_t)
@@ -397,6 +398,7 @@ NB_NOINLINE void bind_device_descriptors(nb::module_& m)
         .def_rw("adapter_luid", &DeviceDesc::adapter_luid, D(DeviceDesc, adapter_luid))
         .def_rw("compiler_options", &DeviceDesc::compiler_options, D(DeviceDesc, compiler_options))
         .def_rw("bindless_options", &DeviceDesc::bindless_options, D(DeviceDesc, bindless_options))
+        .def_rw("prefetch_modules", &DeviceDesc::prefetch_modules, D(DeviceDesc, prefetch_modules))
         .def_rw("module_cache_path", &DeviceDesc::module_cache_path, D(DeviceDesc, module_cache_path))
         .def_rw("shader_cache_path", &DeviceDesc::shader_cache_path, D(DeviceDesc, shader_cache_path))
         .def_rw("shader_cache_size", &DeviceDesc::shader_cache_size, D(DeviceDesc, shader_cache_size))
@@ -578,7 +580,8 @@ NB_NOINLINE void bind_device_constructors(nb::class_<sgl::Device, sgl::Object>& 
                std::optional<std::vector<std::string>> additional_vulkan_device_extensions,
                bool enable_cuda_launch_from_gfx,
                bool enable_ray_tracing,
-               std::string label)
+               std::string label,
+               std::optional<std::vector<std::string>> prefetch_modules)
             {
                 SlangCompilerOptions _compiler_options = compiler_options.value_or(SlangCompilerOptions{});
                 prepend_default_slang_include_paths(_compiler_options);
@@ -600,6 +603,7 @@ NB_NOINLINE void bind_device_constructors(nb::class_<sgl::Device, sgl::Object>& 
                     .adapter_luid = adapter_luid,
                     .compiler_options = std::move(_compiler_options),
                     .bindless_options = bindless_options.value_or(BindlessDesc{}),
+                    .prefetch_modules = prefetch_modules.value_or(std::vector<std::string>{}),
                     .module_cache_path = module_cache_path,
                     .shader_cache_path = shader_cache_path,
                     .shader_cache_size = shader_cache_size,
@@ -636,6 +640,7 @@ NB_NOINLINE void bind_device_constructors(nb::class_<sgl::Device, sgl::Object>& 
         "enable_cuda_launch_from_gfx"_a = DeviceDesc().enable_cuda_launch_from_gfx,
         "enable_ray_tracing"_a = DeviceDesc().enable_ray_tracing,
         "label"_a = DeviceDesc().label,
+        "prefetch_modules"_a.none() = nb::none(),
         D(Device, Device)
     );
     device.def(
@@ -1205,6 +1210,17 @@ NB_NOINLINE void bind_device_shader_objects(nb::module_& m, nb::class_<sgl::Devi
         "path"_a.none() = nb::none(),
         D(Device, load_module_from_source)
     );
+    device.def("prefetch_module", &Device::prefetch_module, "module_name"_a, D(Device, prefetch_module));
+    device.def(
+        "prefetch_module_from_source",
+        &Device::prefetch_module_from_source,
+        "module_name"_a,
+        "source"_a,
+        "path"_a.none() = nb::none(),
+        D(Device, prefetch_module_from_source)
+    );
+    device.def("is_prefetching", &Device::is_prefetching, D(Device, is_prefetching));
+    device.def("wait_for_prefetch", &Device::wait_for_prefetch, D(Device, wait_for_prefetch));
     device.def(
         "compose_modules",
         &Device::compose_modules,

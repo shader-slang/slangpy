@@ -13,6 +13,7 @@
 #include "sgl/device/hot_reload.h"
 #include "sgl/device/cache_writer.h"
 
+#include "sgl/core/blocking_wait.h"
 #include "sgl/core/type_utils.h"
 #include "sgl/core/platform.h"
 #include "sgl/core/string.h"
@@ -24,9 +25,13 @@
 
 #include <memory>
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <random>
 #include <regex>
 #include <set>
+#include <thread>
 #include <vector>
 
 namespace sgl {
@@ -219,6 +224,188 @@ private:
 };
 
 // ----------------------------------------------------------------------------
+// SlangModulePrefetcher
+// ----------------------------------------------------------------------------
+
+/// Loads slang modules on a background thread for the device's default slang session (see Device::prefetch_module).
+///
+/// The worker is started by the first request and waits for further requests until prefetching ends. While
+/// prefetching is possible, the worker is the only user of the Slang session and the device's Slang global session:
+/// every function that reaches them calls SlangSession::_finish_prefetch() first. Nothing the worker calls may call
+/// _finish_prefetch() itself, as the worker would then wait for itself.
+class SlangModulePrefetcher {
+public:
+    explicit SlangModulePrefetcher(SlangSession& session)
+        : m_session(session)
+    {
+    }
+
+    ~SlangModulePrefetcher()
+    {
+        // The session ends prefetching before releasing the prefetcher. This is a safeguard.
+        finish(/* discard= */ true);
+    }
+
+    SlangModulePrefetcher(const SlangModulePrefetcher&) = delete;
+    SlangModulePrefetcher& operator=(const SlangModulePrefetcher&) = delete;
+
+    /// Queue a module to load. Ignored with a warning once prefetching has ended.
+    void enqueue(SlangModuleDesc desc)
+    {
+        std::unique_lock lock(m_mutex);
+
+        if (!m_open) {
+            bool warn = !m_warned_late;
+            m_warned_late = true;
+            lock.unlock();
+            if (warn) {
+                log_warn(
+                    "Ignoring prefetch of slang module \"{}\": modules can only be prefetched before the device's "
+                    "default session is first used (loading a module, linking a program, accessing the Slang "
+                    "session, or creating another slang session).",
+                    desc.module_name
+                );
+            }
+            return;
+        }
+
+        m_queue.push_back(std::move(desc));
+        if (!m_thread.joinable())
+            m_thread = std::thread(&SlangModulePrefetcher::worker, this);
+        m_cv.notify_one();
+    }
+
+    /// True while prefetch requests are accepted.
+    bool is_open() const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_open;
+    }
+
+    /// True once prefetching has ended and the worker has finished.
+    bool has_ended() const { return m_ended.load(std::memory_order_acquire); }
+
+    /// End prefetching and wait for the worker to finish. With `discard`, queued requests are dropped.
+    /// Cheap once prefetching has ended.
+    void finish(bool discard)
+    {
+        if (has_ended())
+            return;
+
+        if (discard) {
+            std::lock_guard lock(m_mutex);
+            m_open = false;
+            m_queue.clear();
+        }
+
+        // The worker needs the GIL now and then (reference counting of Python-owned objects, logging through Python
+        // logger outputs), so do not hold it while waiting. If several threads get here, call_once lets one of them
+        // end prefetching and blocks the others until it is done, also without holding the GIL.
+        run_blocking_wait(
+            [this]()
+            {
+                std::call_once(
+                    m_end_once,
+                    [this]()
+                    {
+                        finish_once();
+                    }
+                );
+            }
+        );
+    }
+
+private:
+    void worker()
+    {
+        // Every program links the NVAPI module, so load it ahead as well. On failure, the first program link loads
+        // it again and reports the error.
+        try {
+            m_session.load_nvapi_module();
+        } catch (const std::exception& e) {
+            log_debug("Prefetching the NVAPI module failed: {}", e.what());
+        } catch (...) {
+            log_debug("Prefetching the NVAPI module failed with an unknown exception");
+        }
+
+        while (true) {
+            SlangModuleDesc desc;
+            {
+                // Wait for a request. Once prefetching has ended, finish the remaining requests (none if discarded).
+                std::unique_lock lock(m_mutex);
+                m_cv.wait(
+                    lock,
+                    [this]()
+                    {
+                        return !m_open || !m_queue.empty();
+                    }
+                );
+                if (m_queue.empty())
+                    return;
+                desc = std::move(m_queue.front());
+                m_queue.erase(m_queue.begin());
+            }
+
+            // Errors are reported by the later load, which repeats the work. The sgl module is released right away:
+            // its Slang module stays loaded in the session, so loading it again is cheap.
+            std::string module_name = desc.module_name;
+            try {
+                Timer timer;
+                m_session.load_cached_module(std::move(desc));
+                log_debug(
+                    "Prefetched slang module \"{}\" in {}",
+                    module_name,
+                    string::format_duration(timer.elapsed_s())
+                );
+            } catch (const std::exception& e) {
+                log_debug("Prefetching slang module \"{}\" failed: {}", module_name, e.what());
+            } catch (...) {
+                log_debug("Prefetching slang module \"{}\" failed with an unknown exception", module_name);
+            }
+        }
+    }
+
+    void finish_once()
+    {
+        std::thread worker;
+        {
+            std::lock_guard lock(m_mutex);
+            m_open = false;
+            worker = std::move(m_thread);
+        }
+        m_cv.notify_one();
+        const bool worker_ran = worker.joinable();
+        if (worker_ran)
+            worker.join();
+
+        m_ended.store(true, std::memory_order_release);
+
+        // Hot reload is not thread-safe, so the worker did not report the modules it loaded. Do that now.
+        Device* device = m_session.device();
+        if (worker_ran && device->_hot_reload())
+            device->_hot_reload()->_on_session_modules_changed(&m_session);
+    }
+
+    SlangSession& m_session;
+
+    /// False while prefetching is possible or the worker may still run. Fast path of finish().
+    std::atomic<bool> m_ended{false};
+    /// Ending prefetching happens once, even if several threads use the session for the first time.
+    std::once_flag m_end_once;
+
+    /// Protects the members below, which are shared with the worker.
+    mutable std::mutex m_mutex;
+    /// Signals the worker about new requests and the end of prefetching.
+    std::condition_variable m_cv;
+    std::vector<SlangModuleDesc> m_queue;
+    std::thread m_thread;
+    /// Accepting prefetch requests. The worker exits once this is false and the queue is empty.
+    bool m_open{true};
+    /// Warn only once about prefetch requests that arrive too late.
+    bool m_warned_late{false};
+};
+
+// ----------------------------------------------------------------------------
 // SlangSession
 // ----------------------------------------------------------------------------
 
@@ -247,9 +434,72 @@ void SlangSession::init()
 {
     recreate_session();
 
+    // Do not publish a session until all initialization has succeeded.
+    if (m_device->_hot_reload())
+        m_device->_hot_reload()->_register_slang_session(this);
+}
+
+void SlangSession::prefetch_module(std::string_view module_name)
+{
+    enqueue_prefetch(SlangModuleDesc{.module_name = std::string{module_name}});
+}
+
+void SlangSession::prefetch_module_from_source(
+    std::string_view module_name,
+    std::string_view source,
+    std::optional<std::filesystem::path> path
+)
+{
+    enqueue_prefetch(
+        SlangModuleDesc{
+            .module_name = std::string{module_name},
+            .source = std::string{source},
+            .path = std::move(path),
+        }
+    );
+}
+
+bool SlangSession::is_prefetching() const
+{
+    return m_prefetcher && m_prefetcher->is_open();
+}
+
+void SlangSession::_finish_prefetch() const
+{
+    if (m_prefetcher)
+        m_prefetcher->finish(/* discard= */ false);
+}
+
+void SlangSession::_stop_prefetch()
+{
+    if (m_prefetcher)
+        m_prefetcher->finish(/* discard= */ true);
+}
+
+void SlangSession::enable_prefetch()
+{
+    SGL_ASSERT(!m_prefetcher);
+    m_prefetcher = std::make_unique<SlangModulePrefetcher>(*this);
+}
+
+void SlangSession::enqueue_prefetch(SlangModuleDesc desc)
+{
+    if (!m_prefetcher) {
+        log_warn(
+            "Ignoring prefetch of slang module \"{}\": only the device's default session supports prefetching.",
+            desc.module_name
+        );
+        return;
+    }
+    m_prefetcher->enqueue(std::move(desc));
+}
+
+void SlangSession::load_nvapi_module()
+{
     // Load the NVAPI declarations when available. Slang emits NVAPI calls without
-    // including these declarations itself, so the module is linked to programs below.
-    if (m_data->enable_nvapi) {
+    // including these declarations itself, so the module is linked to programs.
+    // Loaded on first use, as most sessions never link a program that needs it.
+    if (m_data->enable_nvapi && !m_nvapi_module) {
         m_nvapi_module = create_module(
             SlangModuleDesc{
                 .module_name = "sgl/device/nvapi.slang",
@@ -257,14 +507,13 @@ void SlangSession::init()
         );
         m_nvapi_module->break_strong_reference_to_session();
     }
-
-    // Do not publish a session until all initialization has succeeded.
-    if (m_device->_hot_reload())
-        m_device->_hot_reload()->_register_slang_session(this);
 }
 
 SlangSession::~SlangSession()
 {
+    // The device stops prefetching when it is closed, before releasing the session. This is a safeguard.
+    _stop_prefetch();
+
     // Ensure nvapi module gets released before destructor completes, to
     // avoid issues with list of registered modules getting corrupted
     // due to member variable destructor ordering.
@@ -275,9 +524,16 @@ SlangSession::~SlangSession()
         m_device->_hot_reload()->_unregister_slang_session(this);
 }
 
+slang::ISession* SlangSession::get_slang_session() const
+{
+    _finish_prefetch();
+    return m_data->slang_session;
+}
+
 void SlangSession::recreate_session()
 {
     SGL_CHECK_NOT_NULL(m_device);
+    _finish_prefetch();
 
     SlangSessionBuild build;
 
@@ -580,6 +836,7 @@ ref<SlangModule> SlangSession::load_cached_module(SlangModuleDesc desc)
 
 ref<SlangModule> SlangSession::load_module(std::string_view module_name)
 {
+    _finish_prefetch();
     SlangModuleDesc desc;
     desc.module_name = module_name;
     return load_cached_module(std::move(desc));
@@ -591,6 +848,7 @@ ref<SlangModule> SlangSession::load_module_from_source(
     std::optional<std::filesystem::path> path
 )
 {
+    _finish_prefetch();
     SlangModuleDesc desc;
     desc.module_name = module_name;
     desc.source = source;
@@ -604,6 +862,7 @@ ref<SlangModule> SlangSession::compose_modules(
     std::span<const TypeConformance> type_conformances
 )
 {
+    _finish_prefetch();
     // Validate all modules belong to this session
     for (const auto& module : modules) {
         SGL_CHECK(module != nullptr, "Modules must not be null.");
@@ -623,6 +882,7 @@ ref<ShaderProgram> SlangSession::link_program(
     std::optional<SlangLinkOptions> link_options
 )
 {
+    _finish_prefetch();
     for (const auto& module : modules) {
         SGL_CHECK(module != nullptr, "Modules must not be null.");
         SGL_CHECK(module->session() == this, "Module \"{}\" belongs to a different session.", module->name());
@@ -637,6 +897,7 @@ ref<ShaderProgram> SlangSession::link_program(
     }
 
     // Link NVAPI module if available.
+    load_nvapi_module();
     if (m_nvapi_module)
         modules.push_back(m_nvapi_module);
 
@@ -764,7 +1025,9 @@ void SlangSession::update_module_cache_and_dependencies()
 {
     // Notify hot reload system of potentially changed modules,
     // thus potentially changed dependencies.
-    if (m_device->_hot_reload())
+    // The prefetch worker does not report modules, as hot reload is not thread-safe (see
+    // SlangModulePrefetcher::finish_once).
+    if ((!m_prefetcher || m_prefetcher->has_ended()) && m_device->_hot_reload())
         m_device->_hot_reload()->_on_session_modules_changed(this);
 
     // Cache newly loaded modules if enabled.
