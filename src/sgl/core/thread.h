@@ -4,12 +4,15 @@
 
 #include "sgl/core/macros.h"
 #include "sgl/core/error.h"
+#include "sgl/core/blocking_wait.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <type_traits>
 #include <mutex>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace rhi {
@@ -341,5 +344,61 @@ SGL_API TaskGroup& global_task_group();
 
 /// Wait for all tasks in the global task group.
 SGL_API void wait_for_tasks();
+
+/// Runs a function on a dedicated thread and keeps its result or exception.
+/// Use this instead of do_async() for long, blocking work (driver initialization, I/O) that should not occupy a
+/// worker of the shared task pool. get() and the destructor wait through the blocking wait hook, so the function
+/// may need the GIL (for example to log through a Python logger output).
+template<typename T>
+class BackgroundThread {
+public:
+    /// Start running `func` on a new thread. The result of `func` must be assignable to T.
+    template<typename Func>
+    explicit BackgroundThread(Func&& func)
+        : m_thread(
+              [this, func = std::forward<Func>(func)]() mutable
+              {
+                  try {
+                      m_result = func();
+                  } catch (...) {
+                      m_error = std::current_exception();
+                  }
+              }
+          )
+    {
+    }
+
+    ~BackgroundThread() { join(); }
+
+    /// Wait for the function to finish and return its result. Rethrows the exception if the function threw.
+    /// Must be called from the thread that owns this object.
+    T& get()
+    {
+        join();
+        if (m_error)
+            std::rethrow_exception(m_error);
+        return m_result;
+    }
+
+    SGL_NON_COPYABLE_AND_MOVABLE(BackgroundThread);
+
+private:
+    void join()
+    {
+        if (m_thread.joinable()) {
+            run_blocking_wait(
+                [this]()
+                {
+                    m_thread.join();
+                }
+            );
+        }
+    }
+
+    T m_result{};
+    std::exception_ptr m_error;
+    // Declared last, so that the thread starts after the result and error are constructed.
+    std::thread m_thread;
+};
 
 } // namespace sgl::thread

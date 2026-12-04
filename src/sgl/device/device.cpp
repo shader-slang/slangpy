@@ -33,6 +33,7 @@
 #include "sgl/core/error.h"
 #include "sgl/core/window.h"
 #include "sgl/core/string.h"
+#include "sgl/core/thread.h"
 
 #include "sgl/refl/layout.h"
 
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <optional>
 
 namespace sgl {
 
@@ -61,6 +63,54 @@ inline AdapterLUID from_rhi(const rhi::AdapterLUID& rhi_luid)
     return luid;
 }
 
+namespace {
+
+    /// Creates a Slang global session on a worker thread, so that it is created in parallel to the graphics device.
+    /// slang-rhi asks for the global session only when it first needs it, after creating the native device.
+    class SlangGlobalSessionCreator : public rhi::ISlangGlobalSessionProvider {
+    public:
+        SlangGlobalSessionCreator()
+            : m_thread(&SlangGlobalSessionCreator::create)
+        {
+        }
+
+        /// Wait for the global session. Rethrows the error if creating it failed.
+        const Slang::ComPtr<slang::IGlobalSession>& get() { return m_thread.get(); }
+
+        virtual SLANG_NO_THROW rhi::Result SLANG_MCALL
+        getSlangGlobalSession(slang::IGlobalSession** out_global_session) override
+        {
+            // Device creation fails if this fails. The caller then reports the error from get().
+            try {
+                Slang::ComPtr<slang::IGlobalSession> global_session = get();
+                *out_global_session = global_session.detach();
+                return SLANG_OK;
+            } catch (...) {
+                return SLANG_FAIL;
+            }
+        }
+
+    private:
+        static Slang::ComPtr<slang::IGlobalSession> create()
+        {
+            Slang::ComPtr<slang::IGlobalSession> global_session;
+            SLANG_CALL(slang::createGlobalSession(global_session.writeRef()));
+
+            // Setup path for slang's downstream compilers.
+            for (SlangPassThrough pass_through :
+                 {SLANG_PASS_THROUGH_DXC,
+                  SLANG_PASS_THROUGH_GLSLANG,
+                  SLANG_PASS_THROUGH_SPIRV_OPT,
+                  SLANG_PASS_THROUGH_SPIRV_DIS}) {
+                global_session->setDownstreamCompilerPath(pass_through, platform::runtime_directory().string().c_str());
+            }
+            return global_session;
+        }
+
+        thread::BackgroundThread<Slang::ComPtr<slang::IGlobalSession>> m_thread;
+    };
+
+} // namespace
 
 Device::Device(const DeviceDesc& desc)
     : m_desc(desc)
@@ -88,20 +138,12 @@ void Device::init()
     if (m_desc.enable_debug_layers)
         rhi::getRHI()->enableDebugLayers();
 
+    // Creating the Slang global session takes a while. Create it in parallel to the graphics device.
+    SlangGlobalSessionCreator global_session_creator;
+
     // Create hot reload system before creating any sessions.
     if (m_desc.enable_hot_reload)
         m_hot_reload = make_ref<HotReload>(ref<Device>(this));
-
-    SLANG_CALL(slang::createGlobalSession(m_global_session.writeRef()));
-
-    // Setup path for slang's downstream compilers.
-    for (SlangPassThrough pass_through :
-         {SLANG_PASS_THROUGH_DXC,
-          SLANG_PASS_THROUGH_GLSLANG,
-          SLANG_PASS_THROUGH_SPIRV_OPT,
-          SLANG_PASS_THROUGH_SPIRV_DIS}) {
-        m_global_session->setDownstreamCompilerPath(pass_through, platform::runtime_directory().string().c_str());
-    }
 
     if (m_desc.type == DeviceType::automatic) {
 #if SGL_WINDOWS
@@ -273,6 +315,18 @@ void Device::init()
 
     m_debug_logger = std::make_unique<DebugLogger>(m_desc.rhi_validation_log_level, m_desc.debug_layers_log_level);
 
+    // Without existing CUDA handles, the CUDA device is created on the graphics device's adapter. Initializing CUDA
+    // takes a while, so do it for the expected adapter in parallel to creating the graphics device.
+    std::optional<thread::BackgroundThread<ref<cuda::Device>>> cuda_device_thread;
+    if (m_desc.enable_cuda_interop && !m_cuda_device) {
+        cuda_device_thread.emplace(
+            [adapter_luid = m_desc.adapter_luid]()
+            {
+                return cuda::Device::create_for_adapter(adapter_luid);
+            }
+        );
+    }
+
     rhi::DeviceDesc rhi_desc{
         .next = &d3d12_extended_desc,
         .deviceType = static_cast<rhi::DeviceType>(m_desc.type),
@@ -284,7 +338,7 @@ void Device::init()
         .adapterLUID
         = m_desc.adapter_luid ? reinterpret_cast<const rhi::AdapterLUID*>(m_desc.adapter_luid->data()) : nullptr,
         .slang{
-            .slangGlobalSession = m_global_session,
+            .slangGlobalSessionProvider = &global_session_creator,
         },
         // Shader and pipeline cache use the same persistent cache.
         .persistentShaderCache = m_persistent_cache.get(),
@@ -302,8 +356,12 @@ void Device::init()
         .bindless = bindless_desc,
     };
     log_debug("Creating graphics device (type: {}, LUID: {}).", m_desc.type, m_desc.adapter_luid);
-    if (SLANG_FAILED(rhi::getRHI()->createDevice(rhi_desc, m_rhi_device.writeRef())))
+    if (SLANG_FAILED(rhi::getRHI()->createDevice(rhi_desc, m_rhi_device.writeRef()))) {
+        // Report a failure to create the global session, which also fails device creation.
+        global_session_creator.get();
         SGL_THROW("Failed to create device!");
+    }
+    m_global_session = global_session_creator.get();
 
     // Get device info.
     const rhi::DeviceInfo& rhi_device_info = m_rhi_device->getInfo();
@@ -404,10 +462,17 @@ void Device::init()
     // Finalize CUDA interop.
     if (m_desc.enable_cuda_interop) {
 
-        // If didn't create CUDA device from existing handles, make it now that we
-        // have a chosen device.
+        // If didn't create CUDA device from existing handles, use the one created in parallel to the graphics
+        // device if it is on the chosen adapter, or create it now.
         if (!m_cuda_device) {
-            m_cuda_device = make_ref<cuda::Device>(this);
+            ref<cuda::Device> cuda_device;
+            if (cuda_device_thread)
+                cuda_device = std::move(cuda_device_thread->get());
+            CUdevice selected_device = cuda::Device::select_device(this);
+            if (cuda_device && cuda_device->device() == selected_device)
+                m_cuda_device = std::move(cuda_device);
+            else
+                m_cuda_device = make_ref<cuda::Device>(selected_device);
         }
 
         // Create the semaphore for interop
