@@ -254,4 +254,46 @@ TEST_CASE("rhi task groups include tasks spawned by callbacks")
     CHECK(delete_count.load() == 7);
 }
 
+TEST_CASE("background thread returns the result")
+{
+    std::thread::id caller_id = std::this_thread::get_id();
+    thread::BackgroundThread<std::thread::id> background_thread(
+        []()
+        {
+            return std::this_thread::get_id();
+        }
+    );
+    CHECK(background_thread.get() != caller_id);
+    // get() can be called again after the thread finished.
+    CHECK(background_thread.get() != caller_id);
+}
+
+TEST_CASE("background thread rethrows the exception")
+{
+    thread::BackgroundThread<int> background_thread(
+        []() -> int
+        {
+            throw std::runtime_error("background error");
+        }
+    );
+    CHECK_THROWS_WITH_AS(background_thread.get(), "background error", std::runtime_error);
+    CHECK_THROWS_AS(background_thread.get(), std::runtime_error);
+}
+
+TEST_CASE("background thread destructor waits for the function")
+{
+    std::atomic<bool> finished{false};
+    {
+        thread::BackgroundThread<int> background_thread(
+            [&finished]()
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                finished = true;
+                return 0;
+            }
+        );
+    }
+    CHECK(finished);
+}
+
 TEST_SUITE_END();
