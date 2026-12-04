@@ -310,6 +310,20 @@ else()
     set(SGL_RHI_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/slang-rhi)
 endif()
 
+# With SGL_ENABLE_WGPU, slang-rhi loads the Dawn shared library from the directory of the module that
+# links it, so ship it next to sgl (and in the wheel).
+if(TARGET slang-rhi-dawn)
+    get_target_property(SGL_DAWN_INCLUDE_DIR slang-rhi-dawn INTERFACE_INCLUDE_DIRECTORIES)
+    get_filename_component(SGL_DAWN_DIR "${SGL_DAWN_INCLUDE_DIR}" DIRECTORY)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+        sgl_copy_binary(${SGL_DAWN_DIR}/bin/dawn.dll .)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        sgl_copy_binary(${SGL_DAWN_DIR}/lib64/libdawn.so .)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        sgl_copy_binary(${SGL_DAWN_DIR}/lib/libdawn.dylib .)
+    endif()
+endif()
+
 if(SGL_ENABLE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Windows")
     # Standalone slang-rhi uses the static release CRT for ASan. SlangPy's
     # x64-windows-static-md-fix vcpkg triplet instead links static libraries
