@@ -3058,6 +3058,24 @@ static const char *mkd_doc_sgl_DeclReflection_operator_array = R"doc(Index opera
 
 static const char *mkd_doc_sgl_DeclReflection_to_string = R"doc(Description as string.)doc";
 
+static const char *mkd_doc_sgl_Deferred =
+R"doc(Runs a callback when it goes out of scope, on normal exit as well as
+during stack unwinding. The destructor is noexcept, so the callback
+must not throw; an escaping exception calls std::terminate. Use the
+`SGL_DEFERRED` macro instead of creating instances directly.)doc";
+
+static const char *mkd_doc_sgl_Deferred_Deferred = R"doc()doc";
+
+static const char *mkd_doc_sgl_Deferred_Deferred_2 = R"doc()doc";
+
+static const char *mkd_doc_sgl_Deferred_Deferred_3 = R"doc()doc";
+
+static const char *mkd_doc_sgl_Deferred_m_callback = R"doc()doc";
+
+static const char *mkd_doc_sgl_Deferred_operator_assign = R"doc()doc";
+
+static const char *mkd_doc_sgl_Deferred_operator_assign_2 = R"doc()doc";
+
 static const char *mkd_doc_sgl_DepthStencilDesc = R"doc()doc";
 
 static const char *mkd_doc_sgl_DepthStencilDesc_back_face = R"doc()doc";
@@ -3219,6 +3237,12 @@ used, the cache is stored in the application data directory.)doc";
 static const char *mkd_doc_sgl_DeviceDesc_pipeline_compilation_mode =
 R"doc(Control the default pipeline compilation policy and resolution of
 deferred pipelines.)doc";
+
+static const char *mkd_doc_sgl_DeviceDesc_prefetch_modules =
+R"doc(Slang modules to load on a background thread while the application
+does other work after device creation. Equivalent to calling
+Device::prefetch_module for each module right after creating the
+device.)doc";
 
 static const char *mkd_doc_sgl_DeviceDesc_rhi_validation_log_level =
 R"doc(RHI validation layer log level (only applicable if RHI validation is
@@ -3713,7 +3737,11 @@ Returns:
 
 )doc";
 
-static const char *mkd_doc_sgl_Device_global_session = R"doc()doc";
+static const char *mkd_doc_sgl_Device_global_session =
+R"doc(Slang global session shared by all slang sessions of the device. Ends
+prefetching (see prefetch_module).
+
+)doc";
 
 static const char *mkd_doc_sgl_Device_has_capability = R"doc(Check if the device supports a given capability.)doc";
 
@@ -3726,6 +3754,8 @@ static const char *mkd_doc_sgl_Device_info = R"doc(Device information.)doc";
 static const char *mkd_doc_sgl_Device_init = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_is_closed = R"doc(Check if the device is closed.)doc";
+
+static const char *mkd_doc_sgl_Device_is_prefetching = R"doc(True while module prefetching is possible (see prefetch_module).)doc";
 
 static const char *mkd_doc_sgl_Device_is_retaining_command_buffers =
 R"doc(True if a retain scope started with ``begin_retain_command_buffers``
@@ -3841,6 +3871,31 @@ static const char *mkd_doc_sgl_Device_on_hot_reload = R"doc(Called by hot reload
 static const char *mkd_doc_sgl_Device_pop_cuda_context =
 R"doc(Pop the CUDA context from the current thread's context stack. For non-
 CUDA devices, this is a no-op.
+
+)doc";
+
+static const char *mkd_doc_sgl_Device_prefetch_module =
+R"doc(Load a slang module on a background thread, so that a later
+load_module of the same module is fast.
+
+The device's default slang session loads prefetched modules on a
+background thread. This only works until the session is first used:
+the first call that loads a module, links a program or accesses the
+Slang session waits for the background thread and ends prefetching.
+Creating another slang session also ends it, as all sessions share the
+device's Slang global session. Later prefetch requests are ignored
+with a warning. Typical use is to prefetch the modules an application
+needs right after creating the device, and do other startup work
+(scene loading etc.) before using them.
+
+Prefetching is a hint: errors are reported by the later load_module,
+not here. See SlangSession::prefetch_module.
+
+)doc";
+
+static const char *mkd_doc_sgl_Device_prefetch_module_from_source =
+R"doc(Load a slang module from source on a background thread. Same rules as
+prefetch_module.
 
 )doc";
 
@@ -4084,6 +4139,12 @@ R"doc(Wait for the command queue to be idle.
 
 Args:
     queue: Command queue to wait for.
+
+)doc";
+
+static const char *mkd_doc_sgl_Device_wait_for_prefetch =
+R"doc(Wait for prefetched modules to finish loading. Ends prefetching (see
+prefetch_module).
 
 )doc";
 
@@ -9339,11 +9400,37 @@ static const char *mkd_doc_sgl_SlangSession_desc = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_device = R"doc()doc";
 
+static const char *mkd_doc_sgl_SlangSession_enable_prefetch =
+R"doc(Accept prefetch requests until the session is first used. Called by
+the device for its default session.
+
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_enqueue_prefetch =
+R"doc(Queue a module for prefetching, or warn if this session does not
+prefetch.
+
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_finish_prefetch =
+R"doc(End prefetching: stop accepting prefetch requests and wait for the
+prefetch worker to finish. Called by every function that uses the
+Slang session or the device's Slang global session. Cheap once
+prefetching has ended.
+
+)doc";
+
 static const char *mkd_doc_sgl_SlangSession_forget_loaded_module = R"doc()doc";
 
-static const char *mkd_doc_sgl_SlangSession_get_slang_session = R"doc()doc";
+static const char *mkd_doc_sgl_SlangSession_get_slang_session =
+R"doc(Get the Slang session. Ends prefetching and may wait for it (see
+prefetch_module).
+
+)doc";
 
 static const char *mkd_doc_sgl_SlangSession_init = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangSession_is_prefetching = R"doc(True while module prefetching is possible (see prefetch_module).)doc";
 
 static const char *mkd_doc_sgl_SlangSession_link_program = R"doc(Link a program with a set of modules and entry points.)doc";
 
@@ -9363,6 +9450,12 @@ static const char *mkd_doc_sgl_SlangSession_load_module_from_source =
 R"doc(Load a module from string source code. Returns the existing module if
 load_module_from_source already loaded the same name, source and path
 and that module is still alive.
+
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_load_nvapi_module =
+R"doc(Load the NVAPI declarations if the session needs them and they are not
+loaded yet.
 
 )doc";
 
@@ -9387,12 +9480,38 @@ module name. Entries are removed when the module is destroyed.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_nvapi_module = R"doc(Global NVAPI module linked to all programs.)doc";
 
+static const char *mkd_doc_sgl_SlangSession_m_prefetcher =
+R"doc(Loads modules on a background thread. Only set for the device's
+default session. Lives until the session is destroyed, as
+_finish_prefetch() reads it without synchronization.)doc";
+
 static const char *mkd_doc_sgl_SlangSession_m_registered_modules =
 R"doc(All loaded sgl modules (wrappers around IModule returned from
 load_module).
 Note: this is a vector, as order of creation matters.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_registered_programs = R"doc(All created sgl programs (via link_program))doc";
+
+static const char *mkd_doc_sgl_SlangSession_prefetch_module =
+R"doc(Load a module on a background thread, so that a later load_module of
+the same module is fast.
+
+Only the device's default session supports prefetching (see
+Device::prefetch_module), and only until it is first used: the first
+call that loads a module, links a program or accesses the Slang
+session waits for the background thread and ends prefetching. Later
+prefetch requests are ignored with a warning.
+
+Prefetching is a hint: errors are reported by the later load_module,
+not here.
+
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_prefetch_module_from_source =
+R"doc(Load a module from source on a background thread. Same rules as
+prefetch_module.
+
+)doc";
 
 static const char *mkd_doc_sgl_SlangSession_recreate_session =
 R"doc(Fully recreates this session and any loaded modules or linked
@@ -9404,6 +9523,12 @@ static const char *mkd_doc_sgl_SlangSession_register_module = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_register_program = R"doc()doc";
 
+static const char *mkd_doc_sgl_SlangSession_stop_prefetch =
+R"doc(End prefetching, discarding queued requests. Used when closing the
+device.
+
+)doc";
+
 static const char *mkd_doc_sgl_SlangSession_to_string = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_unregister_module = R"doc()doc";
@@ -9411,6 +9536,12 @@ static const char *mkd_doc_sgl_SlangSession_unregister_module = R"doc()doc";
 static const char *mkd_doc_sgl_SlangSession_unregister_program = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_update_module_cache_and_dependencies = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangSession_wait_for_prefetch =
+R"doc(Wait for prefetched modules to finish loading. Ends prefetching (see
+prefetch_module).
+
+)doc";
 
 static const char *mkd_doc_sgl_SlangSession_write_module_to_cache = R"doc()doc";
 
@@ -12564,9 +12695,46 @@ static const char *mkd_doc_sgl_math_float16_t_operator_sub_2 = R"doc()doc";
 
 static const char *mkd_doc_sgl_math_float16_t_toBits = R"doc()doc";
 
-static const char *mkd_doc_sgl_math_float16_to_float32 = R"doc()doc";
+static const char *mkd_doc_sgl_math_float16_to_float32 = R"doc(Convert float16 bits to a float32 value (exact).)doc";
 
-static const char *mkd_doc_sgl_math_float32_to_float16 = R"doc()doc";
+static const char *mkd_doc_sgl_math_float16_to_float32_2 =
+R"doc(Convert an array of float16 bits to float32 values (exact). Uses F16C
+on x86-64 when supported by the CPU.
+
+Args:
+    dst: Destination array of float32 values.
+    src: Source array of float16 bits. Must not overlap with ``dst.``
+    count: Number of values to convert.
+
+)doc";
+
+static const char *mkd_doc_sgl_math_float16_to_float32_soft =
+R"doc(Portable float16 -> float32 conversion (exact). Prefer
+float16_to_float32(). Based on "half_to_float" by Fabian Giesen
+(public domain).
+
+)doc";
+
+static const char *mkd_doc_sgl_math_float32_to_float16 = R"doc(Convert a float32 value to float16 bits (round to nearest even).)doc";
+
+static const char *mkd_doc_sgl_math_float32_to_float16_2 =
+R"doc(Convert an array of float32 values to float16 bits (round to nearest
+even). Uses F16C on x86-64 when supported by the CPU.
+
+Args:
+    dst: Destination array of float16 bits.
+    src: Source array of float32 values. Must not overlap with
+         ``dst.``
+    count: Number of values to convert.
+
+)doc";
+
+static const char *mkd_doc_sgl_math_float32_to_float16_soft =
+R"doc(Portable float32 -> float16 conversion (round to nearest even). Prefer
+float32_to_float16(). Based on "float_to_half_fast3_rtne" by Fabian
+Giesen (public domain).
+
+)doc";
 
 static const char *mkd_doc_sgl_math_floor = R"doc()doc";
 
@@ -14587,6 +14755,16 @@ reports.
 
 )doc";
 
+static const char *mkd_doc_sgl_run_blocking_wait = R"doc(Run a blocking wait through the blocking wait hook, if one is set.)doc";
+
+static const char *mkd_doc_sgl_run_blocking_wait_2 =
+R"doc(Run a blocking wait given as a callable through the blocking wait
+hook, if one is set.
+
+)doc";
+
+static const char *mkd_doc_sgl_set_blocking_wait_hook = R"doc(Set the hook called around blocking waits (nullptr to remove it).)doc";
+
 static const char *mkd_doc_sgl_set_exception_diagnostics = R"doc(Set exception diagnostic options.)doc";
 
 static const char *mkd_doc_sgl_short_vector =
@@ -15109,6 +15287,18 @@ Args:
 
 Returns:
     Duration as a human readable string.
+
+)doc";
+
+static const char *mkd_doc_sgl_string_from_path =
+R"doc(Convert a path to a UTF-8 string. Unlike path::string(), this does not
+throw on Windows for characters outside the ANSI code page.
+
+Args:
+    path: Input path.
+
+Returns:
+    UTF-8 string.
 
 )doc";
 

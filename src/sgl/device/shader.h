@@ -12,6 +12,7 @@
 
 #include <exception>
 #include <map>
+#include <memory>
 #include <set>
 #include <span>
 #include <string>
@@ -279,6 +280,9 @@ struct SlangSessionData : Object {
     std::string resolve_module_name(std::string_view module_name) const;
 };
 
+/// Private implementation of module prefetching for SlangSession (defined in shader.cpp).
+class SlangModulePrefetcher;
+
 /// A slang session, used to load modules and link programs.
 class SGL_API SlangSession : public Object {
     SGL_OBJECT(SlangSession)
@@ -303,6 +307,28 @@ public:
         std::string_view source,
         std::optional<std::filesystem::path> path = {}
     );
+
+    /// Load a module on a background thread, so that a later load_module of the same module is fast.
+    ///
+    /// Only the device's default session supports prefetching (see Device::prefetch_module), and only until it is
+    /// first used: the first call that loads a module, links a program or accesses the Slang session waits for the
+    /// background thread and ends prefetching. Later prefetch requests are ignored with a warning.
+    ///
+    /// Prefetching is a hint: errors are reported by the later load_module, not here.
+    void prefetch_module(std::string_view module_name);
+
+    /// Load a module from source on a background thread. Same rules as prefetch_module.
+    void prefetch_module_from_source(
+        std::string_view module_name,
+        std::string_view source,
+        std::optional<std::filesystem::path> path = {}
+    );
+
+    /// True while module prefetching is possible (see prefetch_module).
+    bool is_prefetching() const;
+
+    /// Wait for prefetched modules to finish loading. Ends prefetching (see prefetch_module).
+    void wait_for_prefetch() { _finish_prefetch(); }
 
     /// Compose multiple modules into a single composed module.
     /// The composed module provides a unified layout and entry point access across all source modules.
@@ -333,7 +359,8 @@ public:
     /// Load the source code for a given module.
     std::string load_source(std::string_view module_name);
 
-    slang::ISession* get_slang_session() const { return m_data->slang_session; }
+    /// Get the Slang session. Ends prefetching and may wait for it (see prefetch_module).
+    slang::ISession* get_slang_session() const;
 
     std::string to_string() const override;
 
@@ -344,12 +371,26 @@ public:
     void _unregister_module(SlangModule* module);
     void _forget_loaded_module(SlangModule* module);
 
+    /// End prefetching: stop accepting prefetch requests and wait for the prefetch worker to finish.
+    /// Called by every function that uses the Slang session or the device's Slang global session.
+    /// Cheap once prefetching has ended.
+    void _finish_prefetch() const;
+
+    /// End prefetching, discarding queued requests. Used when closing the device.
+    void _stop_prefetch();
+
     // Internal access to the built session data.
     ref<SlangSessionData> _data() { return m_data; }
 
 private:
     SlangSession(ref<Device> device, SlangSessionDesc desc);
     void init();
+
+    /// Accept prefetch requests until the session is first used. Called by the device for its default session.
+    void enable_prefetch();
+
+    /// Queue a module for prefetching, or warn if this session does not prefetch.
+    void enqueue_prefetch(SlangModuleDesc desc);
 
     ref<Device> m_device;
 
@@ -375,6 +416,14 @@ private:
 
     void update_module_cache_and_dependencies();
     void write_module_to_cache(slang::IModule* module);
+
+    /// Load the NVAPI declarations if the session needs them and they are not loaded yet.
+    void load_nvapi_module();
+
+    /// Loads modules on a background thread. Only set for the device's default session.
+    /// Lives until the session is destroyed, as _finish_prefetch() reads it without synchronization.
+    std::unique_ptr<SlangModulePrefetcher> m_prefetcher;
+
     void create_session(SlangSessionBuild& build);
 
     /// Helper to create a module, updating cache afterwards.
@@ -384,6 +433,7 @@ private:
     ref<SlangModule> load_cached_module(SlangModuleDesc desc);
 
     friend class Device;
+    friend class SlangModulePrefetcher;
 };
 
 struct SlangModuleDesc {

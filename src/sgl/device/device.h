@@ -172,6 +172,10 @@ struct DeviceDesc {
 
     BindlessDesc bindless_options;
 
+    /// Slang modules to load on a background thread while the application does other work after device creation.
+    /// Equivalent to calling Device::prefetch_module for each module right after creating the device.
+    std::vector<std::string> prefetch_modules;
+
     /// Path to the module cache directory (optional).
     /// If a relative path is used, the cache is stored in the application data directory.
     std::optional<std::filesystem::path> module_cache_path;
@@ -349,6 +353,32 @@ public:
 
     /// Default slang session.
     SlangSession* slang_session() const { return m_slang_session; }
+
+    /// Load a slang module on a background thread, so that a later load_module of the same module is fast.
+    ///
+    /// The device's default slang session loads prefetched modules on a background thread. This only works until the
+    /// session is first used: the first call that loads a module, links a program or accesses the Slang session
+    /// waits for the background thread and ends prefetching. Creating another slang session also ends it, as all
+    /// sessions share the device's Slang global session. Later prefetch requests are ignored with a warning.
+    /// Typical use is to prefetch the modules an application needs right after creating the device, and do other
+    /// startup work (scene loading etc.) before using them.
+    ///
+    /// Prefetching is a hint: errors are reported by the later load_module, not here.
+    /// See SlangSession::prefetch_module.
+    void prefetch_module(std::string_view module_name);
+
+    /// Load a slang module from source on a background thread. Same rules as prefetch_module.
+    void prefetch_module_from_source(
+        std::string_view module_name,
+        std::string_view source,
+        std::optional<std::filesystem::path> path = {}
+    );
+
+    /// True while module prefetching is possible (see prefetch_module).
+    bool is_prefetching() const;
+
+    /// Wait for prefetched modules to finish loading. Ends prefetching (see prefetch_module).
+    void wait_for_prefetch();
 
     /**
      * \brief Close the device.
@@ -846,7 +876,8 @@ public:
     /// For non-CUDA devices, this is a no-op.
     void pop_cuda_context() { m_rhi_device->popCudaContext(); }
 
-    slang::IGlobalSession* global_session() const { return m_global_session; }
+    /// Slang global session shared by all slang sessions of the device. Ends prefetching (see prefetch_module).
+    slang::IGlobalSession* global_session() const;
 
     /// Get the native device handles.
     std::array<NativeHandle, 3> native_handles() const;

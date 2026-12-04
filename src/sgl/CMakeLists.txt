@@ -21,6 +21,8 @@ target_sources(sgl PRIVATE
     core/bc_types.h
     core/bitmap.cpp
     core/bitmap.h
+    core/blocking_wait.cpp
+    core/blocking_wait.h
     core/crypto.cpp
     core/crypto.h
     core/data_struct.cpp
