@@ -6,6 +6,7 @@ import struct
 from typing import Any, Optional, Sequence
 import zlib
 import pytest
+import slangpy as spy
 from slangpy import Bitmap, DataStruct
 import numpy as np
 import numpy.typing as npt
@@ -492,6 +493,52 @@ def test_threaded_writes_roundtrip_and_report_errors(tmp_path: Path) -> None:
 
     np.testing.assert_array_equal(np.asarray(Bitmap(png_path)), png_data)
     np.testing.assert_array_equal(np.asarray(Bitmap(exr_path)), exr_data)
+
+
+@pytest.mark.skipif(not Bitmap.supports_png_metadata(), reason="Requires the libpng decoder")
+def test_read_multiple_logs_to_python_output(tmp_path: Path) -> None:
+    """
+    read_multiple decodes on worker threads. A libpng warning there is logged to a logger output
+    implemented in Python, which needs the GIL, so read_multiple must not hold it while waiting.
+    """
+
+    class CapturedMessages(spy.LoggerOutput):
+        def __init__(self) -> None:
+            super().__init__()
+            self.messages: list[str] = []
+
+        def write(self, level: spy.LogLevel, name: str, msg: str) -> None:
+            self.messages.append(msg)
+
+    def chunk(kind: bytes, data: bytes, crc: Optional[int] = None) -> bytes:
+        if crc is None:
+            crc = zlib.crc32(kind + data)
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+    # An ancillary chunk with a bad CRC makes libpng warn and skip the chunk.
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+        + chunk(b"tEXt", b"Comment\0bad crc", crc=0)
+        + chunk(b"IDAT", zlib.compress(b"\0\x80"))
+        + chunk(b"IEND", b"")
+    )
+    # Many files, so that worker threads and not only the calling thread decode some of them.
+    paths = [tmp_path / f"warning_{i}.png" for i in range(64)]
+    for path in paths:
+        path.write_bytes(png)
+
+    output = CapturedMessages()
+    logger = spy.Logger.get()
+    logger.add_output(output)
+    try:
+        bitmaps = Bitmap.read_multiple(paths)
+    finally:
+        logger.remove_output(output)
+
+    assert len(bitmaps) == len(paths)
+    assert all(np.asarray(bitmap).reshape(-1)[0] == 0x80 for bitmap in bitmaps)
+    assert sum("libpng warning" in m for m in output.messages) == len(paths)
 
 
 if __name__ == "__main__":
