@@ -283,6 +283,8 @@ SGL_PY_EXPORT(core_bitmap)
             &Bitmap::read_multiple,
             "paths"_a,
             "format"_a = Bitmap::FileFormat::auto_,
+            // The reads run on worker threads, which need the GIL to log to Python logger outputs.
+            nb::call_guard<nb::gil_scoped_release>(),
             D(Bitmap, read_multiple)
         )
         .def(nb::self == nb::self)

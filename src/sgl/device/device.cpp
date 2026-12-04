@@ -33,6 +33,7 @@
 #include "sgl/core/error.h"
 #include "sgl/core/window.h"
 #include "sgl/core/string.h"
+#include "sgl/core/thread.h"
 
 #include "sgl/refl/layout.h"
 
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <optional>
 
 namespace sgl {
 
@@ -61,6 +63,54 @@ inline AdapterLUID from_rhi(const rhi::AdapterLUID& rhi_luid)
     return luid;
 }
 
+namespace {
+
+    /// Creates a Slang global session on a worker thread, so that it is created in parallel to the graphics device.
+    /// slang-rhi asks for the global session only when it first needs it, after creating the native device.
+    class SlangGlobalSessionCreator : public rhi::ISlangGlobalSessionProvider {
+    public:
+        SlangGlobalSessionCreator()
+            : m_thread(&SlangGlobalSessionCreator::create)
+        {
+        }
+
+        /// Wait for the global session. Rethrows the error if creating it failed.
+        const Slang::ComPtr<slang::IGlobalSession>& get() { return m_thread.get(); }
+
+        virtual SLANG_NO_THROW rhi::Result SLANG_MCALL
+        getSlangGlobalSession(slang::IGlobalSession** out_global_session) override
+        {
+            // Device creation fails if this fails. The caller then reports the error from get().
+            try {
+                Slang::ComPtr<slang::IGlobalSession> global_session = get();
+                *out_global_session = global_session.detach();
+                return SLANG_OK;
+            } catch (...) {
+                return SLANG_FAIL;
+            }
+        }
+
+    private:
+        static Slang::ComPtr<slang::IGlobalSession> create()
+        {
+            Slang::ComPtr<slang::IGlobalSession> global_session;
+            SLANG_CALL(slang::createGlobalSession(global_session.writeRef()));
+
+            // Setup path for slang's downstream compilers.
+            for (SlangPassThrough pass_through :
+                 {SLANG_PASS_THROUGH_DXC,
+                  SLANG_PASS_THROUGH_GLSLANG,
+                  SLANG_PASS_THROUGH_SPIRV_OPT,
+                  SLANG_PASS_THROUGH_SPIRV_DIS}) {
+                global_session->setDownstreamCompilerPath(pass_through, platform::runtime_directory().string().c_str());
+            }
+            return global_session;
+        }
+
+        thread::BackgroundThread<Slang::ComPtr<slang::IGlobalSession>> m_thread;
+    };
+
+} // namespace
 
 Device::Device(const DeviceDesc& desc)
     : m_desc(desc)
@@ -88,20 +138,12 @@ void Device::init()
     if (m_desc.enable_debug_layers)
         rhi::getRHI()->enableDebugLayers();
 
+    // Creating the Slang global session takes a while. Create it in parallel to the graphics device.
+    SlangGlobalSessionCreator global_session_creator;
+
     // Create hot reload system before creating any sessions.
     if (m_desc.enable_hot_reload)
         m_hot_reload = make_ref<HotReload>(ref<Device>(this));
-
-    SLANG_CALL(slang::createGlobalSession(m_global_session.writeRef()));
-
-    // Setup path for slang's downstream compilers.
-    for (SlangPassThrough pass_through :
-         {SLANG_PASS_THROUGH_DXC,
-          SLANG_PASS_THROUGH_GLSLANG,
-          SLANG_PASS_THROUGH_SPIRV_OPT,
-          SLANG_PASS_THROUGH_SPIRV_DIS}) {
-        m_global_session->setDownstreamCompilerPath(pass_through, platform::runtime_directory().string().c_str());
-    }
 
     if (m_desc.type == DeviceType::automatic) {
 #if SGL_WINDOWS
@@ -273,6 +315,18 @@ void Device::init()
 
     m_debug_logger = std::make_unique<DebugLogger>(m_desc.rhi_validation_log_level, m_desc.debug_layers_log_level);
 
+    // Without existing CUDA handles, the CUDA device is created on the graphics device's adapter. Initializing CUDA
+    // takes a while, so do it for the expected adapter in parallel to creating the graphics device.
+    std::optional<thread::BackgroundThread<ref<cuda::Device>>> cuda_device_thread;
+    if (m_desc.enable_cuda_interop && !m_cuda_device) {
+        cuda_device_thread.emplace(
+            [adapter_luid = m_desc.adapter_luid]()
+            {
+                return cuda::Device::create_for_adapter(adapter_luid);
+            }
+        );
+    }
+
     rhi::DeviceDesc rhi_desc{
         .next = &d3d12_extended_desc,
         .deviceType = static_cast<rhi::DeviceType>(m_desc.type),
@@ -284,7 +338,7 @@ void Device::init()
         .adapterLUID
         = m_desc.adapter_luid ? reinterpret_cast<const rhi::AdapterLUID*>(m_desc.adapter_luid->data()) : nullptr,
         .slang{
-            .slangGlobalSession = m_global_session,
+            .slangGlobalSessionProvider = &global_session_creator,
         },
         // Shader and pipeline cache use the same persistent cache.
         .persistentShaderCache = m_persistent_cache.get(),
@@ -302,8 +356,12 @@ void Device::init()
         .bindless = bindless_desc,
     };
     log_debug("Creating graphics device (type: {}, LUID: {}).", m_desc.type, m_desc.adapter_luid);
-    if (SLANG_FAILED(rhi::getRHI()->createDevice(rhi_desc, m_rhi_device.writeRef())))
+    if (SLANG_FAILED(rhi::getRHI()->createDevice(rhi_desc, m_rhi_device.writeRef()))) {
+        // Report a failure to create the global session, which also fails device creation.
+        global_session_creator.get();
         SGL_THROW("Failed to create device!");
+    }
+    m_global_session = global_session_creator.get();
 
     // Get device info.
     const rhi::DeviceInfo& rhi_device_info = m_rhi_device->getInfo();
@@ -404,10 +462,17 @@ void Device::init()
     // Finalize CUDA interop.
     if (m_desc.enable_cuda_interop) {
 
-        // If didn't create CUDA device from existing handles, make it now that we
-        // have a chosen device.
+        // If didn't create CUDA device from existing handles, use the one created in parallel to the graphics
+        // device if it is on the chosen adapter, or create it now.
         if (!m_cuda_device) {
-            m_cuda_device = make_ref<cuda::Device>(this);
+            ref<cuda::Device> cuda_device;
+            if (cuda_device_thread)
+                cuda_device = std::move(cuda_device_thread->get());
+            CUdevice selected_device = cuda::Device::select_device(this);
+            if (cuda_device && cuda_device->device() == selected_device)
+                m_cuda_device = std::move(cuda_device);
+            else
+                m_cuda_device = make_ref<cuda::Device>(selected_device);
         }
 
         // Create the semaphore for interop
@@ -428,6 +493,13 @@ void Device::init()
         .add_default_include_paths = true,
         .cache_path = !m_module_cache_path.empty() ? std::optional(m_module_cache_path) : std::nullopt,
     });
+
+    // The default session prefetches modules on a background thread until it is first used. While prefetching is
+    // possible, the background thread may use the device's Slang global session, so this must be its last use in
+    // device initialization.
+    m_slang_session->enable_prefetch();
+    for (const std::string& module_name : m_desc.prefetch_modules)
+        m_slang_session->prefetch_module(module_name);
 }
 
 void Device::publish()
@@ -542,6 +614,15 @@ std::exception_ptr Device::shutdown(bool notify_callbacks) noexcept
                 error = std::current_exception();
         }
     };
+
+    // Stop prefetching slang modules before anything is released.
+    attempt(
+        [&]
+        {
+            if (m_slang_session)
+                m_slang_session->_stop_prefetch();
+        }
+    );
 
     // Initialization may have submitted debug-printer commands before failing.
     attempt(
@@ -832,9 +913,22 @@ void Device::convert_coop_vec_matrix(
 
 ref<SlangSession> Device::create_slang_session(SlangSessionDesc desc)
 {
+    // The new session uses the device's Slang global session, which the default session's prefetching may use.
+    if (m_slang_session)
+        m_slang_session->_finish_prefetch();
+
     ref<SlangSession> session(new SlangSession(ref<Device>(this), std::move(desc)));
     session->init();
     return session;
+}
+
+slang::IGlobalSession* Device::global_session() const
+{
+    // The default session's prefetching may use the global session.
+    if (m_slang_session)
+        m_slang_session->_finish_prefetch();
+
+    return m_global_session;
 }
 
 void Device::reload_all_programs()
@@ -860,6 +954,30 @@ ref<refl::Layout> Device::reload_builtin_layout()
     ref<SlangModule> module = load_module("slangpy");
     m_builtin_layout->on_hot_reload(module->layout());
     return m_builtin_layout;
+}
+
+void Device::prefetch_module(std::string_view module_name)
+{
+    m_slang_session->prefetch_module(module_name);
+}
+
+void Device::prefetch_module_from_source(
+    std::string_view module_name,
+    std::string_view source,
+    std::optional<std::filesystem::path> path
+)
+{
+    m_slang_session->prefetch_module_from_source(module_name, source, std::move(path));
+}
+
+bool Device::is_prefetching() const
+{
+    return m_slang_session->is_prefetching();
+}
+
+void Device::wait_for_prefetch()
+{
+    m_slang_session->wait_for_prefetch();
 }
 
 ref<SlangModule> Device::load_module(std::string_view module_name)
