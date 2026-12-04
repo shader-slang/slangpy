@@ -500,8 +500,6 @@ static const char *mkd_doc_sgl_AspectBlendDesc_src_factor = R"doc()doc";
 
 static const char *mkd_doc_sgl_Attribute = R"doc()doc";
 
-static const char *mkd_doc_sgl_Attribute_Attribute = R"doc()doc";
-
 static const char *mkd_doc_sgl_Attribute_argument_count = R"doc()doc";
 
 static const char *mkd_doc_sgl_Attribute_argument_type = R"doc()doc";
@@ -772,6 +770,8 @@ static const char *mkd_doc_sgl_BaseReflectionObjectImpl = R"doc()doc";
 
 static const char *mkd_doc_sgl_BaseReflectionObjectImpl_BaseReflectionObjectImpl = R"doc()doc";
 
+static const char *mkd_doc_sgl_BaseReflectionObjectImpl_BaseReflectionObjectImpl_2 = R"doc()doc";
+
 static const char *mkd_doc_sgl_BaseReflectionObjectImpl_hot_reload_invalidate = R"doc()doc";
 
 static const char *mkd_doc_sgl_BaseReflectionObjectImpl_m_target = R"doc()doc";
@@ -789,6 +789,10 @@ static const char *mkd_doc_sgl_BaseReflectionObject_is_valid = R"doc()doc";
 static const char *mkd_doc_sgl_BaseReflectionObject_m_owner = R"doc()doc";
 
 static const char *mkd_doc_sgl_BaseReflectionObject_owner = R"doc()doc";
+
+static const char *mkd_doc_sgl_BaseReflectionObject_slang_component_type = R"doc()doc";
+
+static const char *mkd_doc_sgl_BaseReflectionObject_wrap_reflection = R"doc()doc";
 
 static const char *mkd_doc_sgl_BindlessDesc = R"doc()doc";
 
@@ -808,9 +812,11 @@ static const char *mkd_doc_sgl_Bitmap_Bitmap_2 = R"doc()doc";
 
 static const char *mkd_doc_sgl_Bitmap_Bitmap_3 = R"doc()doc";
 
-static const char *mkd_doc_sgl_Bitmap_Bitmap_4 = R"doc(Copy constructor.)doc";
+static const char *mkd_doc_sgl_Bitmap_Bitmap_4 = R"doc()doc";
 
-static const char *mkd_doc_sgl_Bitmap_Bitmap_5 = R"doc(Move constructor.)doc";
+static const char *mkd_doc_sgl_Bitmap_Bitmap_5 = R"doc(Copy constructor.)doc";
+
+static const char *mkd_doc_sgl_Bitmap_Bitmap_6 = R"doc(Move constructor.)doc";
 
 static const char *mkd_doc_sgl_Bitmap_FileFormat = R"doc()doc";
 
@@ -844,6 +850,14 @@ static const char *mkd_doc_sgl_Bitmap_Info_height = R"doc(Height in pixels.)doc"
 
 static const char *mkd_doc_sgl_Bitmap_Info_pixel_format = R"doc(Decoded pixel format.)doc";
 
+static const char *mkd_doc_sgl_Bitmap_Info_srgb_gamma =
+R"doc(True if the decoded bitmap is sRGB encoded, matching
+`Bitmap::srgb_gamma` after loading. PNG uses its sRGB or gAMA tags
+when present (an unrecognized ICC profile is treated as linear).
+Untagged 8-bit RGB/RGBA PNGs, RGB JPGs, and RGB/RGBA BMP and TGA
+images are assumed to be sRGB. Grayscale and 16-bit untagged images,
+HDR and EXR are linear. DDS reports whether the format is sRGB.)doc";
+
 static const char *mkd_doc_sgl_Bitmap_Info_width = R"doc(Width in pixels.)doc";
 
 static const char *mkd_doc_sgl_Bitmap_PixelFormat = R"doc()doc";
@@ -863,6 +877,15 @@ static const char *mkd_doc_sgl_Bitmap_PixelFormat_rgba = R"doc(RGB + alpha.)doc"
 static const char *mkd_doc_sgl_Bitmap_PixelFormat_y = R"doc(Luminance only.)doc";
 
 static const char *mkd_doc_sgl_Bitmap_PixelFormat_ya = R"doc(Luminance + alpha.)doc";
+
+static const char *mkd_doc_sgl_Bitmap_ReadOptions = R"doc(Options for reading images.)doc";
+
+static const char *mkd_doc_sgl_Bitmap_ReadOptions_expand_to_rgba =
+R"doc(Decode Y, YA and RGB images directly to RGBA where the decoder
+supports it: PNG (Y, YA, RGB), JPEG (Y, RGB) and OpenEXR (RGB channels
+without layer prefix). Luminance is replicated to RGB and a missing
+alpha channel is set to one (the maximum value for integer
+components), as convert() does. Other images are read unchanged.)doc";
 
 static const char *mkd_doc_sgl_Bitmap_allocate_data = R"doc()doc";
 
@@ -2504,9 +2527,35 @@ static const char *mkd_doc_sgl_DDSFile_DDSFile = R"doc()doc";
 
 static const char *mkd_doc_sgl_DDSFile_DDSFile_2 = R"doc()doc";
 
-static const char *mkd_doc_sgl_DDSFile_DDSFile_3 = R"doc()doc";
+static const char *mkd_doc_sgl_DDSFile_DDSFile_3 =
+R"doc(Read a DDS file extending from the current stream position to the end
+of the stream.
+
+)doc";
 
 static const char *mkd_doc_sgl_DDSFile_DDSFile_4 = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_DDSFile_5 = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info = R"doc(DDS properties decoded from the file header.)doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_array_size = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_compressed = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_depth = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_dxgi_format = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_height = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_mip_count = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_srgb = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_type = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_Info_width = R"doc()doc";
 
 static const char *mkd_doc_sgl_DDSFile_TextureType = R"doc()doc";
 
@@ -2534,7 +2583,11 @@ static const char *mkd_doc_sgl_DDSFile_compressed = R"doc()doc";
 
 static const char *mkd_doc_sgl_DDSFile_data = R"doc()doc";
 
-static const char *mkd_doc_sgl_DDSFile_decode_header = R"doc()doc";
+static const char *mkd_doc_sgl_DDSFile_decode_header =
+R"doc(Decode the header from the first data_size bytes and validate it
+against the total file_size.
+
+)doc";
 
 static const char *mkd_doc_sgl_DDSFile_depth = R"doc()doc";
 
@@ -2563,6 +2616,8 @@ static const char *mkd_doc_sgl_DDSFile_get_subresource_offset = R"doc()doc";
 static const char *mkd_doc_sgl_DDSFile_get_subresource_pitch = R"doc()doc";
 
 static const char *mkd_doc_sgl_DDSFile_height = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_info = R"doc(Properties of this file.)doc";
 
 static const char *mkd_doc_sgl_DDSFile_m_array_size = R"doc()doc";
 
@@ -2601,6 +2656,13 @@ static const char *mkd_doc_sgl_DDSFile_mip_count = R"doc()doc";
 static const char *mkd_doc_sgl_DDSFile_operator_assign = R"doc()doc";
 
 static const char *mkd_doc_sgl_DDSFile_operator_assign_2 = R"doc()doc";
+
+static const char *mkd_doc_sgl_DDSFile_read_info =
+R"doc(Read DDS properties from the header without loading the resource data.
+Validates the header and the file size like the constructor. The
+stream position is restored.
+
+)doc";
 
 static const char *mkd_doc_sgl_DDSFile_resource_data = R"doc()doc";
 
@@ -2939,8 +3001,6 @@ static const char *mkd_doc_sgl_DeclReflectionIndexedChildList = R"doc(DeclReflec
 static const char *mkd_doc_sgl_DeclReflectionIndexedChildList_DeclReflectionIndexedChildList = R"doc()doc";
 
 static const char *mkd_doc_sgl_DeclReflectionIndexedChildList_evaluate = R"doc(Get a specific search result.)doc";
-
-static const char *mkd_doc_sgl_DeclReflection_DeclReflection = R"doc()doc";
 
 static const char *mkd_doc_sgl_DeclReflection_Kind = R"doc(Different kinds of decl slang can return.)doc";
 
@@ -3307,6 +3367,22 @@ static const char *mkd_doc_sgl_Device_allocate_callback_id = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_allocate_command_recording_id = R"doc()doc";
 
+static const char *mkd_doc_sgl_Device_begin_retain_command_buffers =
+R"doc(Start keeping every command buffer submitted to this device alive.
+
+Until the matching call to ``end_retain_command_buffers,`` the device
+holds a reference to each command buffer passed to
+``submit_command_buffers.`` Calls may be nested; a command buffer
+submitted in an inner scope is also retained by the enclosing scopes.
+
+This exists for work that is recorded for later execution, with no
+completion the device can track. The case in mind is a submission to a
+CUDA stream that is being captured into a CUDA
+graph: the graph's nodes point into the command buffers' memory, so
+       they must outlive the graph.
+
+)doc";
+
 static const char *mkd_doc_sgl_Device_blitter = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_builtin_layout = R"doc(Return the cached reflection layout for the built-in support module.)doc";
@@ -3476,7 +3552,12 @@ Returns:
 
 )doc";
 
-static const char *mkd_doc_sgl_Device_create_shader_object = R"doc(Create a shader object from a type layout.)doc";
+static const char *mkd_doc_sgl_Device_create_shader_object =
+R"doc(Create a shader object from a type layout. For a reflected parameter
+block, pass the field's type layout, including the container, so the
+backend can select the block's storage layout.
+
+)doc";
 
 static const char *mkd_doc_sgl_Device_create_shader_object_2 = R"doc(Create a shader object from a reflection cursor.)doc";
 
@@ -3571,6 +3652,17 @@ Returns:
 
 )doc";
 
+static const char *mkd_doc_sgl_Device_end_retain_command_buffers =
+R"doc(Stop the innermost retain scope started with
+``begin_retain_command_buffers.``
+
+Returns:
+    The command buffers submitted since the matching begin call, in
+    submission order. The caller now owns the references the device
+    was holding for this scope.
+
+)doc";
+
 static const char *mkd_doc_sgl_Device_enumerate_adapters = R"doc(Enumerates all available adapters of a given device type.)doc";
 
 static const char *mkd_doc_sgl_Device_features = R"doc(List of features supported by the device.)doc";
@@ -3635,6 +3727,12 @@ static const char *mkd_doc_sgl_Device_init = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_is_closed = R"doc(Check if the device is closed.)doc";
 
+static const char *mkd_doc_sgl_Device_is_retaining_command_buffers =
+R"doc(True if a retain scope started with ``begin_retain_command_buffers``
+is open.
+
+)doc";
+
 static const char *mkd_doc_sgl_Device_is_submit_finished =
 R"doc(Check if a submission is finished executing.
 
@@ -3648,9 +3746,19 @@ Returns:
 
 static const char *mkd_doc_sgl_Device_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
-static const char *mkd_doc_sgl_Device_load_module = R"doc(Load a slang module by name.)doc";
+static const char *mkd_doc_sgl_Device_load_module =
+R"doc(Load a slang module by name. Returns the existing module if
+load_module already loaded the same name and that module is still
+alive.
 
-static const char *mkd_doc_sgl_Device_load_module_from_source = R"doc(Load a slang module from source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_Device_load_module_from_source =
+R"doc(Load a slang module from source code. Returns the existing module if
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_Device_load_program = R"doc(Load a module and link a shader program in one step.)doc";
 
@@ -3699,6 +3807,10 @@ static const char *mkd_doc_sgl_Device_m_next_callback_id = R"doc()doc";
 static const char *mkd_doc_sgl_Device_m_nvrtc_supported_architectures = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_m_persistent_cache = R"doc()doc";
+
+static const char *mkd_doc_sgl_Device_m_retained_command_buffers =
+R"doc(One list per open retain scope (see begin_retain_command_buffers),
+innermost last.)doc";
 
 static const char *mkd_doc_sgl_Device_m_rhi_device = R"doc()doc";
 
@@ -4013,8 +4125,6 @@ static const char *mkd_doc_sgl_EntryPointLayoutParameterList_evaluate = R"doc(Ge
 
 static const char *mkd_doc_sgl_EntryPointLayoutParameterList_size = R"doc(Number of entries in list.)doc";
 
-static const char *mkd_doc_sgl_EntryPointLayout_EntryPointLayout = R"doc()doc";
-
 static const char *mkd_doc_sgl_EntryPointLayout_class_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_EntryPointLayout_compute_thread_group_size = R"doc()doc";
@@ -4165,6 +4275,10 @@ static const char *mkd_doc_sgl_Feature_realtime_clock = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_residency_set = R"doc()doc";
 
+static const char *mkd_doc_sgl_Feature_resource_aliasing = R"doc()doc";
+
+static const char *mkd_doc_sgl_Feature_resource_heaps = R"doc()doc";
+
 static const char *mkd_doc_sgl_Feature_sampler_feedback = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_shader_abort = R"doc()doc";
@@ -4199,11 +4313,15 @@ static const char *mkd_doc_sgl_Feature_sm_6_9 = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_software_device = R"doc()doc";
 
+static const char *mkd_doc_sgl_Feature_subgroup_partitioned_ext = R"doc()doc";
+
 static const char *mkd_doc_sgl_Feature_surface = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_timestamp_calibration = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_timestamp_query = R"doc()doc";
+
+static const char *mkd_doc_sgl_Feature_viewport_array_index = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_wave_ops = R"doc()doc";
 
@@ -4288,6 +4406,34 @@ Args:
                 the function will block indefinitely.
 
 )doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput =
+R"doc(Logger output that records messages in memory.
+
+Messages are stored without calling into Python, so this output can be
+attached from Python while a native call that holds the GIL waits for
+worker threads that log. A Python implementation of LoggerOutput needs
+the GIL to run and deadlocks in that situation.)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_CaptureLoggerOutput =
+R"doc(Parameter ``level``:
+    Messages below this level are ignored.)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_level = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_level = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_messages = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_mutex = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_take =
+R"doc(Return the messages recorded since the previous call, in the order
+they were logged, and clear them.)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_to_string = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_write = R"doc()doc";
 
 static const char *mkd_doc_sgl_FileLoggerOutput = R"doc(Logger output that writes to a file.)doc";
 
@@ -4771,8 +4917,6 @@ static const char *mkd_doc_sgl_FunctionReflectionParameterList_FunctionReflectio
 static const char *mkd_doc_sgl_FunctionReflectionParameterList_evaluate = R"doc(Get a specific child.)doc";
 
 static const char *mkd_doc_sgl_FunctionReflectionParameterList_size = R"doc(Number of entries in list.)doc";
-
-static const char *mkd_doc_sgl_FunctionReflection_FunctionReflection = R"doc()doc";
 
 static const char *mkd_doc_sgl_FunctionReflection_class_name = R"doc()doc";
 
@@ -7621,8 +7765,6 @@ static const char *mkd_doc_sgl_ProgramLayout_HashedString_hash = R"doc()doc";
 
 static const char *mkd_doc_sgl_ProgramLayout_HashedString_string = R"doc()doc";
 
-static const char *mkd_doc_sgl_ProgramLayout_ProgramLayout = R"doc()doc";
-
 static const char *mkd_doc_sgl_ProgramLayout_class_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_ProgramLayout_entry_point_count = R"doc()doc";
@@ -8260,17 +8402,19 @@ Args:
 )doc";
 
 static const char *mkd_doc_sgl_SRGBMode =
-R"doc(Interpretation of stored bitmap color values; does not re-encode
-texels or modify bitmap metadata.)doc";
+R"doc(Interpretation of stored image color values; does not re-encode texels
+or modify source metadata.)doc";
 
-static const char *mkd_doc_sgl_SRGBMode_automatic = R"doc(Select sRGB sampling when supported and indicated by bitmap metadata.)doc";
+static const char *mkd_doc_sgl_SRGBMode_automatic = R"doc(Follow bitmap gamma metadata or preserve the DDS-authored format.)doc";
 
 static const char *mkd_doc_sgl_SRGBMode_info = R"doc()doc";
 
-static const char *mkd_doc_sgl_SRGBMode_linear = R"doc(Sample without sRGB decoding, regardless of bitmap metadata.)doc";
+static const char *mkd_doc_sgl_SRGBMode_linear =
+R"doc(Select the linear format when supported, regardless of source
+metadata.)doc";
 
 static const char *mkd_doc_sgl_SRGBMode_srgb =
-R"doc(Select sRGB sampling when supported, regardless of bitmap metadata.
+R"doc(Select sRGB sampling when supported, regardless of source metadata.
 Alpha remains linear.)doc";
 
 static const char *mkd_doc_sgl_Sampler = R"doc()doc";
@@ -8477,11 +8621,15 @@ static const char *mkd_doc_sgl_ShaderObject = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderObject_ShaderObject = R"doc()doc";
 
+static const char *mkd_doc_sgl_ShaderObject_ShaderObject_2 = R"doc()doc";
+
 static const char *mkd_doc_sgl_ShaderObject_class_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderObject_device = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderObject_element_type_layout = R"doc()doc";
+
+static const char *mkd_doc_sgl_ShaderObject_get_child = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderObject_get_cuda_interop_buffers = R"doc()doc";
 
@@ -8519,6 +8667,8 @@ unless absolutely necessary.
 
 )doc";
 
+static const char *mkd_doc_sgl_ShaderObject_retain_for_reflection = R"doc()doc";
+
 static const char *mkd_doc_sgl_ShaderObject_rhi_shader_object = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderObject_set_acceleration_structure = R"doc()doc";
@@ -8544,6 +8694,8 @@ static const char *mkd_doc_sgl_ShaderObject_set_sampler = R"doc()doc";
 static const char *mkd_doc_sgl_ShaderObject_set_texture = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderObject_set_texture_view = R"doc()doc";
+
+static const char *mkd_doc_sgl_ShaderObject_slang_component_type = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderObject_slang_element_type_layout = R"doc()doc";
 
@@ -8594,8 +8746,6 @@ static const char *mkd_doc_sgl_ShaderProgramData = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderProgramData_class_name = R"doc()doc";
 
-static const char *mkd_doc_sgl_ShaderProgramData_linked_program = R"doc()doc";
-
 static const char *mkd_doc_sgl_ShaderProgramData_rhi_shader_program = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderProgramDesc = R"doc()doc";
@@ -8615,6 +8765,8 @@ static const char *mkd_doc_sgl_ShaderProgram_ShaderProgram_2 = R"doc()doc";
 static const char *mkd_doc_sgl_ShaderProgram_ShaderProgram_3 = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderProgram_class_name = R"doc()doc";
+
+static const char *mkd_doc_sgl_ShaderProgram_data = R"doc()doc";
 
 static const char *mkd_doc_sgl_ShaderProgram_desc = R"doc()doc";
 
@@ -8811,6 +8963,22 @@ static const char *mkd_doc_sgl_SlangCompilerOptions_warnings_as_errors =
 R"doc(Specifies a list of warnings to be treated as errors (warning codes or
 names, or "all" to indicate all warnings).)doc";
 
+static const char *mkd_doc_sgl_SlangComponentData =
+R"doc(Backing storage for one compilation. Slang components borrow their
+session.)doc";
+
+static const char *mkd_doc_sgl_SlangComponentData_SlangComponentData = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangComponentData_component = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangComponentData_device = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangComponentData_m_device = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangComponentData_session = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangComponentData_slang_component_type = R"doc()doc";
+
 static const char *mkd_doc_sgl_SlangDebugInfoLevel = R"doc(Slang debug info levels.)doc";
 
 static const char *mkd_doc_sgl_SlangDebugInfoLevel_info = R"doc()doc";
@@ -8833,15 +9001,20 @@ static const char *mkd_doc_sgl_SlangEntryPointData = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangEntryPointData_class_name = R"doc()doc";
 
+static const char *mkd_doc_sgl_SlangEntryPointData_layout =
+R"doc(Layout of the entry point, owned by component. Computed on first use
+because it is expensive for large modules and not needed to link a
+program.)doc";
+
 static const char *mkd_doc_sgl_SlangEntryPointData_name = R"doc()doc";
-
-static const char *mkd_doc_sgl_SlangEntryPointData_slang_entry_point = R"doc()doc";
-
-static const char *mkd_doc_sgl_SlangEntryPointData_stage = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangEntryPointDesc = R"doc()doc";
 
-static const char *mkd_doc_sgl_SlangEntryPointDesc_name = R"doc()doc";
+static const char *mkd_doc_sgl_SlangEntryPointDesc_name = R"doc(Name of the entry point as declared in its module.)doc";
+
+static const char *mkd_doc_sgl_SlangEntryPointDesc_new_name =
+R"doc(Name to expose the entry point under, if renamed. Empty to keep the
+declared name.)doc";
 
 static const char *mkd_doc_sgl_SlangEntryPointDesc_specialization_args = R"doc(Specialization arguments for generic entrypoints.)doc";
 
@@ -8857,6 +9030,8 @@ static const char *mkd_doc_sgl_SlangEntryPoint_SlangEntryPoint = R"doc()doc";
 static const char *mkd_doc_sgl_SlangEntryPoint_class_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangEntryPoint_create_build_context = R"doc(Helper to create a build context for entry point operations.)doc";
+
+static const char *mkd_doc_sgl_SlangEntryPoint_data = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangEntryPoint_desc = R"doc()doc";
 
@@ -8883,6 +9058,8 @@ static const char *mkd_doc_sgl_SlangEntryPoint_populate_build_data = R"doc(Repop
 static const char *mkd_doc_sgl_SlangEntryPoint_rename = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangEntryPoint_slang_entry_point = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangEntryPoint_slang_layout = R"doc(Slang layout of the entry point, computed on first use.)doc";
 
 static const char *mkd_doc_sgl_SlangEntryPoint_specialize =
 R"doc(Returns a specialized version of a generic entry point.
@@ -8956,8 +9133,6 @@ static const char *mkd_doc_sgl_SlangModuleData_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangModuleData_path = R"doc()doc";
 
-static const char *mkd_doc_sgl_SlangModuleData_slang_component_type = R"doc(The underlying slang component type (for composed modules only).)doc";
-
 static const char *mkd_doc_sgl_SlangModuleData_slang_module = R"doc(The underlying slang module (null for composed modules).)doc";
 
 static const char *mkd_doc_sgl_SlangModuleDesc = R"doc()doc";
@@ -8986,7 +9161,8 @@ static const char *mkd_doc_sgl_SlangModule_SlangModule_3 = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangModule_break_strong_reference_to_session =
 R"doc(Unlinks the session reference for modules that are referred to by the
-session to avoid ref loops.
+session to avoid ref loops. The module is no longer returned by later
+loads, so callers always get a module that keeps the session alive.
 
 )doc";
 
@@ -8999,6 +9175,8 @@ build context.
 )doc";
 
 static const char *mkd_doc_sgl_SlangModule_data = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangModule_data_2 = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangModule_desc = R"doc(Descriptor that holds all data required to create this module.)doc";
 
@@ -9147,7 +9325,7 @@ static const char *mkd_doc_sgl_SlangSession_class_name = R"doc()doc";
 static const char *mkd_doc_sgl_SlangSession_compose_modules =
 R"doc(Compose multiple modules into a single composed module. The composed
 module provides a unified layout and entry point access across all
-source modules.
+source modules. Unlike loading, every call creates a new module.
 
 )doc";
 
@@ -9161,15 +9339,32 @@ static const char *mkd_doc_sgl_SlangSession_desc = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_device = R"doc()doc";
 
+static const char *mkd_doc_sgl_SlangSession_forget_loaded_module = R"doc()doc";
+
 static const char *mkd_doc_sgl_SlangSession_get_slang_session = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_init = R"doc()doc";
 
 static const char *mkd_doc_sgl_SlangSession_link_program = R"doc(Link a program with a set of modules and entry points.)doc";
 
-static const char *mkd_doc_sgl_SlangSession_load_module = R"doc(Load a module by name.)doc";
+static const char *mkd_doc_sgl_SlangSession_load_cached_module =
+R"doc(Return the live module loaded with the same descriptor, or create and
+remember a new one.
 
-static const char *mkd_doc_sgl_SlangSession_load_module_from_source = R"doc(Load a module from string source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_load_module =
+R"doc(Load a module by name. Returns the existing module if load_module
+already loaded the same name and that module is still alive.
+
+)doc";
+
+static const char *mkd_doc_sgl_SlangSession_load_module_from_source =
+R"doc(Load a module from string source code. Returns the existing module if
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_SlangSession_load_program =
 R"doc(Load a program from a given module with a set of entry points.
@@ -9185,6 +9380,10 @@ static const char *mkd_doc_sgl_SlangSession_m_data = R"doc(Data pointer contains
 static const char *mkd_doc_sgl_SlangSession_m_desc = R"doc(Descriptor containing all info required to build the session.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_device = R"doc()doc";
+
+static const char *mkd_doc_sgl_SlangSession_m_loaded_modules =
+R"doc(Live modules created by load_module and load_module_from_source, by
+module name. Entries are removed when the module is destroyed.)doc";
 
 static const char *mkd_doc_sgl_SlangSession_m_nvapi_module = R"doc(Global NVAPI module linked to all programs.)doc";
 
@@ -9508,6 +9707,14 @@ static const char *mkd_doc_sgl_TextureFilteringMode_point = R"doc()doc";
 
 static const char *mkd_doc_sgl_TextureLoader = R"doc(Utility class for loading textures from bitmaps and image files.)doc";
 
+static const char *mkd_doc_sgl_TextureLoader_EncodedImageView =
+R"doc(Borrowed encoded image data. The data and name must remain alive until
+load_textures() returns.)doc";
+
+static const char *mkd_doc_sgl_TextureLoader_EncodedImageView_data = R"doc()doc";
+
+static const char *mkd_doc_sgl_TextureLoader_EncodedImageView_name = R"doc()doc";
+
 static const char *mkd_doc_sgl_TextureLoader_Options = R"doc()doc";
 
 static const char *mkd_doc_sgl_TextureLoader_Options_allocate_mips = R"doc(Allocate mip levels for the texture.)doc";
@@ -9531,8 +9738,11 @@ box-filtered halvings.)doc";
 static const char *mkd_doc_sgl_TextureLoader_Options_srgb_mode =
 R"doc(Color interpretation after channel expansion. sRGB sampling is
 supported for 8-bit RGBA; other component types and preserved R/RG
-layouts retain their usual formats. Stored texels and alpha are
-unchanged. DDS files retain their authored format.)doc";
+layouts retain their usual formats. DDS preserves its authored format
+in automatic mode; explicit modes select the corresponding sRGB or
+linear variant when one exists, otherwise leaving the format
+unchanged. Stored texels, alpha, and DDS mipmaps and layout are
+unchanged.)doc";
 
 static const char *mkd_doc_sgl_TextureLoader_Options_usage =
 R"doc(Resource usage flags for the texture. Render-target or unordered-
@@ -9675,6 +9885,15 @@ Returns:
     List of new texture objects.
 
 )doc";
+
+static const char *mkd_doc_sgl_TextureLoader_load_textures_5 =
+R"doc(Decode encoded images on worker threads and upload their textures on
+the calling thread. The input bytes and names are borrowed for the
+duration of the call; results retain input order.
+
+)doc";
+
+static const char *mkd_doc_sgl_TextureLoader_load_textures_6 = R"doc(As above, with one set of texture options per encoded image.)doc";
 
 static const char *mkd_doc_sgl_TextureLoader_m_blitter = R"doc()doc";
 
@@ -9980,8 +10199,6 @@ static const char *mkd_doc_sgl_TypeLayoutReflectionFieldList_evaluate = R"doc(Ge
 
 static const char *mkd_doc_sgl_TypeLayoutReflectionFieldList_size = R"doc(Number of entries in list.)doc";
 
-static const char *mkd_doc_sgl_TypeLayoutReflection_TypeLayoutReflection = R"doc()doc";
-
 static const char *mkd_doc_sgl_TypeLayoutReflection_alignment = R"doc()doc";
 
 static const char *mkd_doc_sgl_TypeLayoutReflection_class_name = R"doc()doc";
@@ -10224,8 +10441,6 @@ static const char *mkd_doc_sgl_TypeReflection_ScalarType_uintptr = R"doc()doc";
 
 static const char *mkd_doc_sgl_TypeReflection_ScalarType_void = R"doc()doc";
 
-static const char *mkd_doc_sgl_TypeReflection_TypeReflection = R"doc()doc";
-
 static const char *mkd_doc_sgl_TypeReflection_class_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_TypeReflection_col_count = R"doc()doc";
@@ -10294,8 +10509,6 @@ static const char *mkd_doc_sgl_UnownedSlangBlob_release = R"doc()doc";
 
 static const char *mkd_doc_sgl_VariableLayoutReflection = R"doc()doc";
 
-static const char *mkd_doc_sgl_VariableLayoutReflection_VariableLayoutReflection = R"doc()doc";
-
 static const char *mkd_doc_sgl_VariableLayoutReflection_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_VariableLayoutReflection_offset = R"doc()doc";
@@ -10307,8 +10520,6 @@ static const char *mkd_doc_sgl_VariableLayoutReflection_type_layout = R"doc()doc
 static const char *mkd_doc_sgl_VariableLayoutReflection_variable = R"doc()doc";
 
 static const char *mkd_doc_sgl_VariableReflection = R"doc()doc";
-
-static const char *mkd_doc_sgl_VariableReflection_VariableReflection = R"doc()doc";
 
 static const char *mkd_doc_sgl_VariableReflection_class_name = R"doc()doc";
 
@@ -10350,19 +10561,37 @@ static const char *mkd_doc_sgl_Window =
 R"doc(Window class.
 
 Platform independent class for managing a window and handle input
-events.)doc";
+events. Window operations and monitor queries must run on the main
+thread.)doc";
 
 static const char *mkd_doc_sgl_WindowDesc = R"doc(Window description.)doc";
 
-static const char *mkd_doc_sgl_WindowDesc_height = R"doc(Height of the window in pixels.)doc";
+static const char *mkd_doc_sgl_WindowDesc_height = R"doc(Height of the client area in screen coordinates.)doc";
 
-static const char *mkd_doc_sgl_WindowDesc_mode = R"doc(Window mode.)doc";
+static const char *mkd_doc_sgl_WindowDesc_mode = R"doc(Initial window mode. Minimized windows are shown, then minimized.)doc";
+
+static const char *mkd_doc_sgl_WindowDesc_placement =
+R"doc(Optional saved placement. Overrides width, height, position, and mode
+with its normal geometry and normal/maximized state. Cannot be
+combined with WindowMode::fullscreen. Title, resizable, and visible
+remain independent.)doc";
+
+static const char *mkd_doc_sgl_WindowDesc_position =
+R"doc(Initial client-area position in screen coordinates; omitted lets the
+OS choose. Some window systems (such as Wayland) do not support
+explicit positioning.)doc";
 
 static const char *mkd_doc_sgl_WindowDesc_resizable = R"doc(Whether the window is resizable.)doc";
 
 static const char *mkd_doc_sgl_WindowDesc_title = R"doc(Title of the window.)doc";
 
-static const char *mkd_doc_sgl_WindowDesc_width = R"doc(Width of the window in pixels.)doc";
+static const char *mkd_doc_sgl_WindowDesc_visible =
+R"doc(Whether to show the window after positioning it, then apply its
+initial mode. False creates a hidden window without applying initial
+minimization/maximization. show() does not apply the initial mode
+later.)doc";
+
+static const char *mkd_doc_sgl_WindowDesc_width = R"doc(Width of the client area in screen coordinates.)doc";
 
 static const char *mkd_doc_sgl_WindowHandle = R"doc(Native window handle.)doc";
 
@@ -10374,19 +10603,48 @@ static const char *mkd_doc_sgl_WindowMode_fullscreen = R"doc()doc";
 
 static const char *mkd_doc_sgl_WindowMode_info = R"doc()doc";
 
+static const char *mkd_doc_sgl_WindowMode_maximized = R"doc()doc";
+
 static const char *mkd_doc_sgl_WindowMode_minimized = R"doc()doc";
 
 static const char *mkd_doc_sgl_WindowMode_normal = R"doc()doc";
+
+static const char *mkd_doc_sgl_WindowPlacement =
+R"doc(Copied window placement for session restoration. Geometry describes
+the client area in screen coordinates, not framebuffer pixels.
+Minimized geometry is never returned. Fullscreen windows retain their
+initial normal placement. Pass as WindowDesc::placement to recreate
+the normal geometry and maximization state.)doc";
+
+static const char *mkd_doc_sgl_WindowPlacement_maximized =
+R"doc(Captured maximization state; for minimized windows, the last non-
+minimized state.)doc";
+
+static const char *mkd_doc_sgl_WindowPlacement_normal_position =
+R"doc(Client-area origin in virtual-desktop screen coordinates. Negative
+values are valid.)doc";
+
+static const char *mkd_doc_sgl_WindowPlacement_normal_size =
+R"doc(Client-area size before maximization or minimization, in screen
+coordinates.)doc";
 
 static const char *mkd_doc_sgl_Window_Window =
 R"doc(Constructor.
 
 Args:
-    width: Width of the window in pixels.
-    height: Height of the window in pixels.
+    width: Width of the client area in screen coordinates.
+    height: Height of the client area in screen coordinates.
     title: Title of the window.
     mode: Window mode.
     resizable: Whether the window is resizable.
+    position: Optional initial client origin in screen coordinates.
+    visible: Show after applying initial placement. False creates a
+             hidden window. Hidden windows ignore initial
+             minimization/maximization; show() does not apply it
+             later.
+    placement: Optional saved placement. Overrides width, height,
+               position, and mode. Cannot be combined with fullscreen
+               mode; title, resizable, and visible remain independent.
 
 )doc";
 
@@ -10394,13 +10652,36 @@ static const char *mkd_doc_sgl_Window_class_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_close = R"doc(Close the window.)doc";
 
+static const char *mkd_doc_sgl_Window_content_scale =
+R"doc(Per-window horizontal and vertical content scale, not a framebuffer-
+size ratio.
+
+)doc";
+
 static const char *mkd_doc_sgl_Window_create = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_cursor_mode = R"doc(The mouse cursor mode.)doc";
 
 static const char *mkd_doc_sgl_Window_cursor_shape = R"doc(The mouse cursor shape.)doc";
 
+static const char *mkd_doc_sgl_Window_destroy_all_windows =
+R"doc(Destroy all native windows and cursors before GLFW shutdown. This MUST
+NOT be called by the user!
+
+)doc";
+
+static const char *mkd_doc_sgl_Window_destroy_window = R"doc()doc";
+
+static const char *mkd_doc_sgl_Window_frame_size =
+R"doc(Decoration extents (left, top, right, bottom) in screen coordinates.
+Values may be unavailable until the window manager decorates the
+window.
+
+)doc";
+
 static const char *mkd_doc_sgl_Window_get_clipboard = R"doc(Get the clipboard content.)doc";
+
+static const char *mkd_doc_sgl_Window_glfw_window = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_handle_drop_files = R"doc()doc";
 
@@ -10414,13 +10695,33 @@ static const char *mkd_doc_sgl_Window_handle_window_refresh = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_handle_window_size = R"doc()doc";
 
-static const char *mkd_doc_sgl_Window_height = R"doc(The height of the window in pixels.)doc";
+static const char *mkd_doc_sgl_Window_height = R"doc(The height of the client area in screen coordinates.)doc";
+
+static const char *mkd_doc_sgl_Window_hide = R"doc(Hide a window without minimizing it.)doc";
+
+static const char *mkd_doc_sgl_Window_is_fullscreen =
+R"doc(Whether the window uses fullscreen mode, even while minimized or
+hidden.
+
+)doc";
+
+static const char *mkd_doc_sgl_Window_is_maximized = R"doc(Whether the window is currently maximized.)doc";
+
+static const char *mkd_doc_sgl_Window_is_minimized = R"doc(Whether the window is currently minimized (iconified).)doc";
+
+static const char *mkd_doc_sgl_Window_is_visible =
+R"doc(Whether the window is visible. A minimized window can still be
+visible.
+
+)doc";
 
 static const char *mkd_doc_sgl_Window_m_cursor_cache = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_m_cursor_mode = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_m_cursor_shape = R"doc()doc";
+
+static const char *mkd_doc_sgl_Window_m_fullscreen = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_m_gamepad_id = R"doc()doc";
 
@@ -10446,6 +10747,8 @@ static const char *mkd_doc_sgl_Window_m_on_refresh = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_m_on_resize = R"doc()doc";
 
+static const char *mkd_doc_sgl_Window_m_placement = R"doc()doc";
+
 static const char *mkd_doc_sgl_Window_m_should_close = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_m_title = R"doc()doc";
@@ -10453,6 +10756,18 @@ static const char *mkd_doc_sgl_Window_m_title = R"doc()doc";
 static const char *mkd_doc_sgl_Window_m_width = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_m_window = R"doc()doc";
+
+static const char *mkd_doc_sgl_Window_maximize =
+R"doc(Maximize a window without replacing its normal placement. Does not
+show hidden windows. Not supported for WindowMode::fullscreen windows.
+
+)doc";
+
+static const char *mkd_doc_sgl_Window_minimize =
+R"doc(Minimize (iconify) a window, retaining its normal placement and
+maximized state.
+
+)doc";
 
 static const char *mkd_doc_sgl_Window_on_drop_files = R"doc(Event handler to be called when files are dropped onto the window.)doc";
 
@@ -10472,9 +10787,19 @@ refreshed.
 
 static const char *mkd_doc_sgl_Window_on_resize = R"doc(Event handler to be called when the window is resized.)doc";
 
+static const char *mkd_doc_sgl_Window_placement =
+R"doc(Normal client geometry and the last non-minimized maximization state.
+Position is best effort where the window system restricts positioning.
+
+)doc";
+
 static const char *mkd_doc_sgl_Window_poll_gamepad_input = R"doc()doc";
 
-static const char *mkd_doc_sgl_Window_position = R"doc(Position of the window on the screen in pixels.)doc";
+static const char *mkd_doc_sgl_Window_position =
+R"doc(Client-area origin in virtual-desktop screen coordinates. Negative
+values are valid.
+
+)doc";
 
 static const char *mkd_doc_sgl_Window_process_events = R"doc(Process any pending events.)doc";
 
@@ -10482,8 +10807,17 @@ static const char *mkd_doc_sgl_Window_resize =
 R"doc(Resize the window.
 
 Args:
-    width: The new width of the window in pixels.
-    height: The new height of the window in pixels.
+    width: The new client width in screen coordinates.
+    height: The new client height in screen coordinates.
+
+)doc";
+
+static const char *mkd_doc_sgl_Window_restore =
+R"doc(Ask the window system to restore a minimized or maximized window. A
+minimized maximized window may return to maximized state first. Not
+supported for WindowMode::fullscreen windows. Show hidden maximized
+windows before restoring; restoring while hidden is platform
+dependent.
 
 )doc";
 
@@ -10521,13 +10855,17 @@ static const char *mkd_doc_sgl_Window_set_width = R"doc()doc";
 
 static const char *mkd_doc_sgl_Window_should_close = R"doc(True if the window should be closed.)doc";
 
-static const char *mkd_doc_sgl_Window_size = R"doc(Size of the window in pixels.)doc";
+static const char *mkd_doc_sgl_Window_show = R"doc(Show a hidden window.)doc";
+
+static const char *mkd_doc_sgl_Window_size = R"doc(Size of the client area in screen coordinates, not framebuffer pixels.)doc";
 
 static const char *mkd_doc_sgl_Window_title = R"doc(The title of the window.)doc";
 
 static const char *mkd_doc_sgl_Window_to_string = R"doc()doc";
 
-static const char *mkd_doc_sgl_Window_width = R"doc(The width of the window in pixels.)doc";
+static const char *mkd_doc_sgl_Window_update_normal_placement = R"doc()doc";
+
+static const char *mkd_doc_sgl_Window_width = R"doc(The width of the client area in screen coordinates.)doc";
 
 static const char *mkd_doc_sgl_Window_window_handle = R"doc(The native window handle.)doc";
 
@@ -10764,7 +11102,12 @@ Returns:
 
 )doc";
 
-static const char *mkd_doc_sgl_create_shader_object = R"doc(Create a shader object from a type layout.)doc";
+static const char *mkd_doc_sgl_create_shader_object =
+R"doc(Create a shader object from a type layout. For a reflected parameter
+block, pass the field's type layout, including the container, so the
+backend can select the block's storage layout.
+
+)doc";
 
 static const char *mkd_doc_sgl_create_shader_object_2 = R"doc(Create a shader object from a reflection cursor.)doc";
 
@@ -11148,11 +11491,29 @@ static const char *mkd_doc_sgl_detail_ProfilerZoneGuard_operator_assign = R"doc(
 
 static const char *mkd_doc_sgl_detail_ProfilerZoneGuard_operator_assign_2 = R"doc()doc";
 
+static const char *mkd_doc_sgl_detail_ReflectionOwner =
+R"doc(Backing object that can keep one compilation alive for a reflection
+wrapper.)doc";
+
+static const char *mkd_doc_sgl_detail_ReflectionOwner_device = R"doc()doc";
+
+static const char *mkd_doc_sgl_detail_ReflectionOwner_retain_for_reflection = R"doc()doc";
+
+static const char *mkd_doc_sgl_detail_ReflectionOwner_slang_component_type = R"doc()doc";
+
 static const char *mkd_doc_sgl_detail_build_slang_error_message = R"doc()doc";
 
 static const char *mkd_doc_sgl_detail_build_slang_rhi_error_message = R"doc()doc";
 
 static const char *mkd_doc_sgl_detail_compute_coop_vec_row_col_stride = R"doc()doc";
+
+static const char *mkd_doc_sgl_detail_downsample_2x_box_unorm8_scalar =
+R"doc(Scalar-only variant of `downsample_2x_box_unorm8`, kept as a reference
+for testing the SIMD paths.
+
+)doc";
+
+static const char *mkd_doc_sgl_detail_ensure_glfw_initialized = R"doc()doc";
 
 static const char *mkd_doc_sgl_detail_format_enum =
 R"doc(Format an enum value. First, we check for a single value and return
@@ -11196,7 +11557,11 @@ static const char *mkd_doc_sgl_detail_profiler_frame_name = R"doc()doc";
 
 static const char *mkd_doc_sgl_detail_profiler_frame_name_2 = R"doc()doc";
 
+static const char *mkd_doc_sgl_detail_reflection_owner = R"doc()doc";
+
 static const char *mkd_doc_sgl_detail_report_assertion = R"doc()doc";
+
+static const char *mkd_doc_sgl_detail_shutdown_glfw = R"doc()doc";
 
 static const char *mkd_doc_sgl_detail_strip_class_key = R"doc(Remove MSVC's "class " / "struct " prefix from a type name fragment.)doc";
 
@@ -11223,6 +11588,69 @@ static const char *mkd_doc_sgl_detail_unused = R"doc()doc";
 static const char *mkd_doc_sgl_detail_wrapped_type_name = R"doc(Return the compiler-specific spelling that contains T's name.)doc";
 
 static const char *mkd_doc_sgl_div_round_up = R"doc(Divide a by b and round up to the next integer.)doc";
+
+static const char *mkd_doc_sgl_downsample_2x_box =
+R"doc(Downsample an interleaved float image by exactly 2x in each dimension
+using a 2x2 box filter.
+
+The source image is `2 * dst_width` by `2 * dst_height` pixels.
+Results match `Bitmap::resample` with a `BoxFilter` for the same
+dimensions. Rows may be padded and any row range can be processed
+independently, which allows callers to split the work across threads.
+
+Args:
+    src: Source pixels.
+    src_row_pitch: Distance between source rows in bytes.
+    dst: Destination pixels.
+    dst_row_pitch: Distance between destination rows in bytes.
+    dst_width: Destination width in pixels.
+    dst_height: Destination height in pixels.
+    channel_count: Number of interleaved channels per pixel.
+
+)doc";
+
+static const char *mkd_doc_sgl_downsample_2x_box_unorm16 =
+R"doc(Downsample an interleaved 16-bit unorm image by exactly 2x in each
+dimension using a 2x2 box filter.
+
+All channels are averaged as linear values, computing `(a + b + c + d
++ 2) >> 2`. This is within one unit of decoding to float, resampling
+with a `BoxFilter` and re-encoding with `Bitmap::convert`. sRGB-
+encoded 16-bit data is not supported.
+
+Args:
+    src: Source pixels, `2 * dst_width` by `2 * dst_height`.
+    src_row_pitch: Distance between source rows in bytes.
+    dst: Destination pixels.
+    dst_row_pitch: Distance between destination rows in bytes.
+    dst_width: Destination width in pixels.
+    dst_height: Destination height in pixels.
+    channel_count: Number of interleaved channels per pixel.
+
+)doc";
+
+static const char *mkd_doc_sgl_downsample_2x_box_unorm8 =
+R"doc(Downsample an interleaved 8-bit unorm image by exactly 2x in each
+dimension using a 2x2 box filter.
+
+Filtering happens in linear light: with `srgb` set, every channel
+except the alpha channel is decoded from sRGB before averaging and
+encoded back afterwards. Results are within one unit of decoding to
+float, resampling with a `BoxFilter` and re-encoding with
+`Bitmap::convert`, without allocating float intermediates.
+
+Args:
+    src: Source pixels, `2 * dst_width` by `2 * dst_height`.
+    src_row_pitch: Distance between source rows in bytes.
+    dst: Destination pixels.
+    dst_row_pitch: Distance between destination rows in bytes.
+    dst_width: Destination width in pixels.
+    dst_height: Destination height in pixels.
+    channel_count: Number of interleaved channels per pixel.
+    srgb: Whether color channels are sRGB encoded.
+    has_alpha: Whether the last channel is a linear alpha channel.
+
+)doc";
 
 static const char *mkd_doc_sgl_dynamic_ref_cast = R"doc()doc";
 
@@ -11769,9 +12197,19 @@ static const char *mkd_doc_sgl_lerp = R"doc(Linearly interpolate between a and b
 
 static const char *mkd_doc_sgl_link_program = R"doc(Link modules and entry points into a shader program.)doc";
 
-static const char *mkd_doc_sgl_load_module = R"doc(Load a slang module by name.)doc";
+static const char *mkd_doc_sgl_load_module =
+R"doc(Load a slang module by name. Returns the existing module if
+load_module already loaded the same name and that module is still
+alive.
 
-static const char *mkd_doc_sgl_load_module_from_source = R"doc(Load a slang module from source code.)doc";
+)doc";
+
+static const char *mkd_doc_sgl_load_module_from_source =
+R"doc(Load a slang module from source code. Returns the existing module if
+load_module_from_source already loaded the same name, source and path
+and that module is still alive.
+
+)doc";
 
 static const char *mkd_doc_sgl_load_program = R"doc(Load a module and link a shader program in one step.)doc";
 
@@ -13040,6 +13478,26 @@ static const char *mkd_doc_sgl_platform_MemoryStats_peak_rss = R"doc(Peak reside
 
 static const char *mkd_doc_sgl_platform_MemoryStats_rss = R"doc(Current resident/working set size in bytes.)doc";
 
+static const char *mkd_doc_sgl_platform_MonitorInfo =
+R"doc(Copied monitor information. Rectangles use (x, y, width, height) in
+screen coordinates, which are not necessarily framebuffer pixels.)doc";
+
+static const char *mkd_doc_sgl_platform_MonitorInfo_bounds = R"doc(Full monitor rectangle in virtual-desktop screen coordinates.)doc";
+
+static const char *mkd_doc_sgl_platform_MonitorInfo_content_scale =
+R"doc(Horizontal and vertical content scale relative to the platform default
+DPI.)doc";
+
+static const char *mkd_doc_sgl_platform_MonitorInfo_identifier = R"doc(Platform display identifier.)doc";
+
+static const char *mkd_doc_sgl_platform_MonitorInfo_name = R"doc(Monitor name (not necessarily unique).)doc";
+
+static const char *mkd_doc_sgl_platform_MonitorInfo_primary = R"doc(Whether this is the primary monitor.)doc";
+
+static const char *mkd_doc_sgl_platform_MonitorInfo_work_area =
+R"doc(Usable rectangle excluding taskbars and docks where supported by the
+OS.)doc";
+
 static const char *mkd_doc_sgl_platform_ResolvedStackFrame = R"doc()doc";
 
 static const char *mkd_doc_sgl_platform_ResolvedStackFrame_address = R"doc()doc";
@@ -13076,7 +13534,12 @@ static const char *mkd_doc_sgl_platform_debug_break = R"doc(Breaks in debugger (
 
 static const char *mkd_doc_sgl_platform_delete_junction = R"doc(Delete a junction (sof link).)doc";
 
-static const char *mkd_doc_sgl_platform_display_scale_factor = R"doc(The pixel scale factor of the primary display.)doc";
+static const char *mkd_doc_sgl_platform_display_scale_factor =
+R"doc(The average content scale of the primary display. Call on the main
+thread. Returns 1 if window support or a desktop connection is
+unavailable.
+
+)doc";
 
 static const char *mkd_doc_sgl_platform_executable_directory = R"doc(The current executable directory.)doc";
 
@@ -13093,6 +13556,15 @@ static const char *mkd_doc_sgl_platform_get_environment_variable = R"doc(Get the
 static const char *mkd_doc_sgl_platform_get_extension_from_path =
 R"doc(Get the file extension from a path in lower-case and without the
 leading '.' character.
+
+)doc";
+
+static const char *mkd_doc_sgl_platform_get_monitors =
+R"doc(Query connected monitors on the main thread, including before creating
+a window. Returns copied values that survive monitor disconnection and
+window destruction. Throws if GLFW support or a desktop connection is
+unavailable. Identifiers and monitor ordering must not be assumed
+stable across display reconfiguration.
 
 )doc";
 
@@ -15228,6 +15700,17 @@ static const char *mkd_doc_sgl_ui_Context_init_rasterizer = R"doc()doc";
 
 static const char *mkd_doc_sgl_ui_Context_init_sw_rasterizer = R"doc()doc";
 
+static const char *mkd_doc_sgl_ui_Context_load_ini_settings =
+R"doc(Apply ImGui INI settings from memory, using ImGui's merge/override
+semantics. Call before the first frame to restore saved window,
+docking, and table settings. Must be called outside this context's
+frame, on the UI thread.
+
+Args:
+    ini: ImGui INI text, typically returned by save_ini_settings().
+
+)doc";
+
 static const char *mkd_doc_sgl_ui_Context_m_bbox_buffer = R"doc()doc";
 
 static const char *mkd_doc_sgl_ui_Context_m_device = R"doc()doc";
@@ -15283,6 +15766,17 @@ Args:
     draw_data: Dear ImGui draw data.
     texture: Texture to render to.
     command_encoder: Command encoder used to record the render pass.
+
+)doc";
+
+static const char *mkd_doc_sgl_ui_Context_save_ini_settings =
+R"doc(Serialize ImGui settings to an owned INI string for application-
+managed storage. Must be called outside this context's frame, on the
+UI thread.
+
+Returns:
+    ImGui INI text describing this context's window, docking, and
+    table settings.
 
 )doc";
 

@@ -11,7 +11,9 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace sgl {
 
@@ -89,6 +91,31 @@ public:
 private:
     std::filesystem::path m_path;
     void* m_file;
+};
+
+/// Logger output that records messages in memory.
+///
+/// Messages are stored without calling into Python, so this output can be attached from Python while a native
+/// call that holds the GIL waits for worker threads that log. A Python implementation of LoggerOutput needs the
+/// GIL to run and deadlocks in that situation.
+class SGL_API CaptureLoggerOutput : public LoggerOutput {
+public:
+    /// \param level Messages below this level are ignored.
+    CaptureLoggerOutput(LogLevel level = LogLevel::warn);
+
+    LogLevel level() const { return m_level; }
+
+    void write(LogLevel level, const std::string_view module, const std::string_view msg) override;
+
+    /// Return the messages recorded since the previous call, in the order they were logged, and clear them.
+    std::vector<std::string> take();
+
+    std::string to_string() const override;
+
+private:
+    LogLevel m_level;
+    std::mutex m_mutex;
+    std::vector<std::string> m_messages;
 };
 
 /// Logger output that writes to the debug console (Windows only).

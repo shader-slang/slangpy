@@ -5,6 +5,7 @@
 #include "sgl/core/macros.h"
 #include "sgl/core/object.h"
 
+#include <filesystem>
 #include <span>
 #include <string_view>
 #include <string>
@@ -20,6 +21,14 @@ namespace sgl::string {
  * \param src Input string.
  */
 SGL_API void copy_to_cstr(char* dst, size_t dst_len, std::string_view src);
+
+/**
+ * Convert a path to a UTF-8 string.
+ * Unlike path::string(), this does not throw on Windows for characters outside the ANSI code page.
+ * \param path Input path.
+ * \return UTF-8 string.
+ */
+[[nodiscard]] SGL_API std::string from_path(const std::filesystem::path& path);
 
 /**
  * Convert a string to lower case.

@@ -4442,7 +4442,9 @@ Device
 
     .. py:method:: create_shader_object(self, type_layout: slangpy.TypeLayoutReflection) -> slangpy.ShaderObject
 
-        Create a shader object from a type layout.
+        Create a shader object from a type layout. For a reflected parameter
+        block, pass the field's type layout, including the container, so the
+        backend can select the block's storage layout.
 
     .. py:method:: create_shader_object(self, cursor: slangpy.ReflectionCursor) -> slangpy.ShaderObject
         :no-index:
@@ -14552,8 +14554,11 @@ Utilities
 
             Color interpretation after channel expansion. sRGB sampling is
             supported for 8-bit RGBA; other component types and preserved R/RG
-            layouts retain their usual formats. Stored texels and alpha are
-            unchanged. DDS files retain their authored format.
+            layouts retain their usual formats. DDS preserves its authored format
+            in automatic mode; explicit modes select the corresponding sRGB or
+            linear variant when one exists, otherwise leaving the format
+            unchanged. Stored texels, alpha, and DDS mipmaps and layout are
+            unchanged.
 
         .. py:property:: extend_alpha
             :type: bool
@@ -17287,7 +17292,9 @@ Miscellaneous
 
 .. py:function:: slangpy.create_shader_object(type_layout: slangpy.TypeLayoutReflection) -> slangpy.ShaderObject
 
-    Create a shader object from a type layout.
+    Create a shader object from a type layout. For a reflected parameter
+    block, pass the field's type layout, including the container, so the
+    backend can select the block's storage layout.
 
 .. py:function:: slangpy.create_shader_object(cursor: slangpy.ReflectionCursor) -> slangpy.ShaderObject
     :no-index:
@@ -19330,8 +19337,8 @@ Miscellaneous
 
     Base class: :py:class:`enum.Enum`
 
-    Interpretation of stored bitmap color values; does not re-encode
-    texels or modify bitmap metadata.
+    Interpretation of stored image color values; does not re-encode texels
+    or modify source metadata.
 
     .. py:attribute:: slangpy.SRGBMode.automatic
         :type: SRGBMode

@@ -45,6 +45,11 @@ SGL_PY_EXPORT(core_logger)
     nb::class_<FileLoggerOutput, LoggerOutput>(m, "FileLoggerOutput", D(FileLoggerOutput))
         .def(nb::init<const std::filesystem::path&>(), "path"_a);
 
+    nb::class_<CaptureLoggerOutput, LoggerOutput>(m, "CaptureLoggerOutput", D(CaptureLoggerOutput))
+        .def(nb::init<LogLevel>(), "level"_a = LogLevel::warn, D(CaptureLoggerOutput, CaptureLoggerOutput))
+        .def_prop_ro("level", &CaptureLoggerOutput::level, D(CaptureLoggerOutput, level))
+        .def("take", &CaptureLoggerOutput::take, D(CaptureLoggerOutput, take));
+
     nb::class_<DebugConsoleLoggerOutput, LoggerOutput>(m, "DebugConsoleLoggerOutput", D(DebugConsoleLoggerOutput))
         .def(nb::init<>());
 

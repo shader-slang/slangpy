@@ -292,9 +292,12 @@ public:
     const SlangSessionDesc& desc() const { return m_desc; }
 
     /// Load a module by name.
+    /// Returns the existing module if load_module already loaded the same name and that module is still alive.
     ref<SlangModule> load_module(std::string_view module_name);
 
     /// Load a module from string source code.
+    /// Returns the existing module if load_module_from_source already loaded the same name, source and path
+    /// and that module is still alive.
     ref<SlangModule> load_module_from_source(
         std::string_view module_name,
         std::string_view source,
@@ -303,6 +306,7 @@ public:
 
     /// Compose multiple modules into a single composed module.
     /// The composed module provides a unified layout and entry point access across all source modules.
+    /// Unlike loading, every call creates a new module.
     ref<SlangModule> compose_modules(
         std::string_view name,
         std::vector<ref<SlangModule>> modules,
@@ -338,6 +342,7 @@ public:
     void _unregister_program(ShaderProgram* program);
     void _register_module(SlangModule* module);
     void _unregister_module(SlangModule* module);
+    void _forget_loaded_module(SlangModule* module);
 
     // Internal access to the built session data.
     ref<SlangSessionData> _data() { return m_data; }
@@ -361,6 +366,10 @@ private:
     /// Note: this is a vector, as order of creation matters.
     std::vector<SlangModule*> m_registered_modules;
 
+    /// Live modules created by load_module and load_module_from_source, by module name.
+    /// Entries are removed when the module is destroyed.
+    std::map<std::string, SlangModule*, std::less<>> m_loaded_modules;
+
     /// All created sgl programs (via link_program)
     std::set<ShaderProgram*> m_registered_programs;
 
@@ -370,6 +379,9 @@ private:
 
     /// Helper to create a module, updating cache afterwards.
     ref<SlangModule> create_module(SlangModuleDesc desc);
+
+    /// Return the live module loaded with the same descriptor, or create and remember a new one.
+    ref<SlangModule> load_cached_module(SlangModuleDesc desc);
 
     friend class Device;
 };
@@ -394,14 +406,32 @@ struct SlangModuleDesc {
     bool is_composed() const { return !source_modules.empty(); }
 };
 
-struct SlangModuleData : Object {
+/// Backing storage for one compilation. Slang components borrow their session.
+struct SlangComponentData : detail::ReflectionOwner {
+    SlangComponentData(Device* device, slang::ISession* session, slang::IComponentType* component = nullptr)
+        : m_device(device)
+        , session(session)
+        , component(component)
+    {
+    }
+
+    Device* device() const override { return m_device.get(); }
+    slang::IComponentType* slang_component_type() const override { return component.get(); }
+
+private:
+    ref<Device> m_device;
+
+public:
+    Slang::ComPtr<slang::ISession> session;
+    Slang::ComPtr<slang::IComponentType> component;
+};
+
+struct SlangModuleData : SlangComponentData {
     SGL_OBJECT(SlangModuleData)
+    using SlangComponentData::SlangComponentData;
 
     /// The underlying slang module (null for composed modules).
     slang::IModule* slang_module = nullptr;
-
-    /// The underlying slang component type (for composed modules only).
-    Slang::ComPtr<slang::IComponentType> slang_component_type;
 
     std::string name;
     std::filesystem::path path;
@@ -469,12 +499,14 @@ public:
     std::string to_string() const override;
 
     /// Unlinks the session reference for modules that are referred to by the session to avoid ref loops.
-    void break_strong_reference_to_session() { m_session.break_strong_reference(); }
+    /// The module is no longer returned by later loads, so callers always get a module that keeps the session alive.
+    void break_strong_reference_to_session();
 
 
     void _register_entry_point(SlangEntryPoint* entry_point) const;
     void _unregister_entry_point(SlangEntryPoint* entry_point) const;
     ref<SlangModuleData> _data() { return m_data; }
+    const SlangModuleData* _data() const { return m_data.get(); }
 
 private:
     /// Create a new entry point with optional type conformances, using full build context.
@@ -536,7 +568,10 @@ struct SGL_API SpecializationArg {
 };
 
 struct SlangEntryPointDesc {
+    /// Name of the entry point as declared in its module.
     std::string name;
+    /// Name to expose the entry point under, if renamed. Empty to keep the declared name.
+    std::string new_name;
     std::vector<TypeConformance> type_conformances;
     /// Specialization arguments for generic entrypoints.
     std::vector<SpecializationArg> specialization_args;
@@ -544,12 +579,14 @@ struct SlangEntryPointDesc {
     /// When entry point is from a composed module, this contains the composed module.
     ref<SlangModule> type_lookup_module;
 };
-struct SlangEntryPointData : Object {
+struct SlangEntryPointData : SlangComponentData {
     SGL_OBJECT(SlangEntryPointData)
+    using SlangComponentData::SlangComponentData;
 
-    Slang::ComPtr<slang::IComponentType> slang_entry_point;
     std::string name;
-    ShaderStage stage;
+    /// Layout of the entry point, owned by component. Computed on first use because it is expensive
+    /// for large modules and not needed to link a program.
+    slang::EntryPointLayout* layout{nullptr};
 };
 class SGL_API SlangEntryPoint : public Object {
     SGL_OBJECT(SlangEntryPoint)
@@ -570,7 +607,7 @@ public:
 
     const std::string& name() const { return m_data->name; }
     const SlangEntryPointDesc& desc() const { return m_desc; }
-    ShaderStage stage() const { return m_data->stage; }
+    ShaderStage stage() const;
     ref<const EntryPointLayout> layout() const;
 
     ref<SlangEntryPoint> rename(const std::string& new_name);
@@ -582,7 +619,11 @@ public:
     /// \param specialization_args The specialization arguments for generic parameters.
     ref<SlangEntryPoint> specialize(std::span<const SpecializationArg> specialization_args) const;
 
-    slang::IComponentType* slang_entry_point() const { return m_data->slang_entry_point.get(); }
+    const SlangEntryPointData* _data() const { return m_data.get(); }
+    slang::IComponentType* slang_entry_point() const { return m_data->component.get(); }
+
+    /// Slang layout of the entry point, computed on first use.
+    slang::EntryPointLayout* slang_layout() const;
 
     virtual std::string to_string() const override;
 
@@ -601,9 +642,9 @@ struct ShaderProgramDesc {
     std::optional<SlangLinkOptions> link_options;
     std::string label;
 };
-struct ShaderProgramData : Object {
+struct ShaderProgramData : SlangComponentData {
     SGL_OBJECT(ShaderProgramData)
-    Slang::ComPtr<slang::IComponentType> linked_program;
+    using SlangComponentData::SlangComponentData;
     Slang::ComPtr<rhi::IShaderProgram> rhi_shader_program;
 };
 class SGL_API ShaderProgram : public DeviceChild {
@@ -629,13 +670,11 @@ public:
 
     const ShaderProgramDesc& desc() const { return m_desc; }
 
-    ref<const ProgramLayout> layout() const
-    {
-        return ProgramLayout::from_slang(ref(this), m_data->linked_program->getLayout());
-    }
+    ref<const ProgramLayout> layout() const { return detail::from_slang(m_data, m_data->component->getLayout()); }
 
     ReflectionCursor reflection() const { return ReflectionCursor(this); }
 
+    const ShaderProgramData* _data() const { return m_data.get(); }
     rhi::IShaderProgram* rhi_shader_program() const { return m_data->rhi_shader_program; }
 
     virtual std::string to_string() const override;

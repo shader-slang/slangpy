@@ -11,14 +11,18 @@
 #include "sgl/core/bitmap.h"
 #include "sgl/core/config.h"
 #include "sgl/core/dds_file.h"
+#include "sgl/core/downsample.h"
 #include "sgl/core/file_stream.h"
 #include "sgl/core/logger.h"
 #include "sgl/core/maths.h"
+#include "sgl/core/memory_stream.h"
 #include "sgl/core/timer.h"
 #include "sgl/core/thread.h"
 
 #include "sgl/stl/bit.h"
 
+#include <algorithm>
+#include <exception>
 #include <map>
 #include <utility>
 
@@ -90,15 +94,20 @@ inline bool has_format_support(Device* device, Format format, FormatSupport requ
  * - \c Options::load_as_normalized
  *   8/16-bit integer bitmap will be determined as normalized resource format.
  *
- * \param bitmap Bitmap to determine format for.
+ * \param pixel_format Pixel format of the bitmap to determine the format for.
+ * \param component_type Component type of the bitmap.
+ * \param srgb_gamma True if the bitmap is sRGB encoded.
  * \param options Texture loading options.
  * \return A pair containing the determined format and flag if the bitmap needs to be converted to RGBA to match the format.
  */
-inline std::pair<Format, bool>
-determine_texture_format(Device* device, const Bitmap* bitmap, const TextureLoader::Options& options)
+inline std::pair<Format, bool> determine_texture_format(
+    Device* device,
+    Bitmap::PixelFormat pixel_format,
+    Bitmap::ComponentType component_type,
+    bool srgb_gamma,
+    const TextureLoader::Options& options
+)
 {
-    SGL_ASSERT(bitmap != nullptr);
-
     using PixelFormat = Bitmap::PixelFormat;
     using ComponentType = Bitmap::ComponentType;
 
@@ -168,8 +177,6 @@ determine_texture_format(Device* device, const Bitmap* bitmap, const TextureLoad
         {make_key(PixelFormat::rgba, ComponentType::float32), Format::rgba32_float},
     };
 
-    ComponentType component_type = bitmap->component_type();
-    PixelFormat pixel_format = bitmap->pixel_format();
     bool convert_to_rgba = false;
     if (pixel_format == PixelFormat::y) {
         if (options.y_handling == YHandling::expand_to_rgba) {
@@ -219,8 +226,7 @@ determine_texture_format(Device* device, const Bitmap* bitmap, const TextureLoad
     }
 
     // Use sRGB format if requested and supported.
-    const bool srgb
-        = options.srgb_mode == SRGBMode::srgb || (options.srgb_mode == SRGBMode::automatic && bitmap->srgb_gamma());
+    const bool srgb = options.srgb_mode == SRGBMode::srgb || (options.srgb_mode == SRGBMode::automatic && srgb_gamma);
     if (srgb && pixel_format == PixelFormat::rgba && component_type == ComponentType::uint8)
         format_flags = FormatFlags::srgb;
 
@@ -254,6 +260,53 @@ inline std::pair<TextureType, uint32_t> get_texture_type_and_layer_count(DDSFile
     }
 }
 
+/// Halve an 8-bit or 16-bit unorm y/ya/rgb/rgba bitmap with even dimensions using a 2x2 box filter in linear light.
+/// Runs single-threaded, since textures are already loaded in parallel. Returns nullptr when the fast path does not
+/// apply.
+inline ref<Bitmap> halve_unorm_bitmap(const Bitmap& bitmap, bool srgb)
+{
+    using PF = Bitmap::PixelFormat;
+    using CT = Bitmap::ComponentType;
+    const PF pixel_format = bitmap.pixel_format();
+    const CT component_type = bitmap.component_type();
+    // 16-bit sRGB data is not supported by the kernels (and no 16-bit sRGB texture formats exist).
+    const bool supported_type = component_type == CT::uint8 || (component_type == CT::uint16 && !srgb);
+    if (!supported_type
+        || (pixel_format != PF::y && pixel_format != PF::ya && pixel_format != PF::rgb && pixel_format != PF::rgba)
+        || bitmap.width() % 2 != 0 || bitmap.height() % 2 != 0)
+        return nullptr;
+
+    const uint32_t channels = bitmap.channel_count();
+    const bool has_alpha = pixel_format == PF::ya || pixel_format == PF::rgba;
+    ref<Bitmap> result = make_ref<Bitmap>(pixel_format, component_type, bitmap.width() / 2, bitmap.height() / 2);
+    const size_t src_row_pitch = size_t(bitmap.width()) * bitmap.bytes_per_pixel();
+    const size_t dst_row_pitch = size_t(result->width()) * result->bytes_per_pixel();
+    if (component_type == CT::uint8) {
+        downsample_2x_box_unorm8(
+            bitmap.data_as<uint8_t>(),
+            src_row_pitch,
+            result->data_as<uint8_t>(),
+            dst_row_pitch,
+            result->width(),
+            result->height(),
+            channels,
+            srgb,
+            has_alpha
+        );
+    } else {
+        downsample_2x_box_unorm16(
+            bitmap.data_as<uint16_t>(),
+            src_row_pitch,
+            result->data_as<uint16_t>(),
+            dst_row_pitch,
+            result->width(),
+            result->height(),
+            channels
+        );
+    }
+    return result;
+}
+
 // Reduce in linear light, quantizing to the texture format after each halving.
 inline ref<Bitmap> reduce_bitmap(ref<Bitmap> bitmap, Format format, uint32_t max_mip_count)
 {
@@ -265,6 +318,10 @@ inline ref<Bitmap> reduce_bitmap(ref<Bitmap> bitmap, Format format, uint32_t max
     const auto component_type = bitmap->component_type();
     const bool source_gamma = bitmap->srgb_gamma();
     while (uint32_t(stdx::bit_width(std::max(bitmap->width(), bitmap->height()))) > max_mip_count) {
+        if (ref<Bitmap> halved = halve_unorm_bitmap(*bitmap, srgb)) {
+            bitmap = std::move(halved);
+            continue;
+        }
         // A borrowed view changes interpretation without mutating the caller's bitmap.
         Bitmap source(pixel_format, component_type, bitmap->width(), bitmap->height(), 0, {}, bitmap->data(), srgb);
         bitmap = source.convert(pixel_format, Bitmap::ComponentType::float32, false);
@@ -281,7 +338,17 @@ inline SourceImage convert_bitmap(Device* device, ref<Bitmap> bitmap, const Text
 {
     using PixelFormat = Bitmap::PixelFormat;
 
-    auto [format, convert_to_rgba] = determine_texture_format(device, bitmap, options);
+    auto [format, convert_to_rgba] = determine_texture_format(
+        device,
+        bitmap->pixel_format(),
+        bitmap->component_type(),
+        bitmap->srgb_gamma(),
+        options
+    );
+
+    // Reduce before expanding channels: replicated luminance and the opaque alpha that conversion adds reduce to
+    // the same values, so this gives identical results while converting fewer pixels.
+    bitmap = reduce_bitmap(std::move(bitmap), format, options.max_mip_count);
 
     if (bitmap->pixel_format() == PixelFormat::ya && options.ya_handling == YAHandling::preserve_as_rg) {
         bitmap = convert_ya_to_rg(bitmap);
@@ -290,46 +357,108 @@ inline SourceImage convert_bitmap(Device* device, ref<Bitmap> bitmap, const Text
     }
 
     return SourceImage{
-        .bitmap = reduce_bitmap(std::move(bitmap), format, options.max_mip_count),
+        .bitmap = std::move(bitmap),
         .format = format,
     };
 }
 
-inline SourceImage load_source_image(Stream* stream)
+/// Read the image header and return read options that let the decoder produce the pixel layout the texture needs,
+/// so no separate conversion pass is required.
+inline Bitmap::ReadOptions get_bitmap_read_options(
+    Device* device,
+    Stream* stream,
+    Bitmap::FileFormat file_format,
+    const TextureLoader::Options& options
+)
+{
+    if (file_format != Bitmap::FileFormat::png && file_format != Bitmap::FileFormat::jpg
+        && file_format != Bitmap::FileFormat::exr)
+        return {};
+    const size_t position = stream->tell();
+    const Bitmap::Info info = Bitmap::read_info(stream, file_format);
+    stream->seek(position);
+    const bool convert_to_rgba
+        = determine_texture_format(device, info.pixel_format, info.component_type, info.srgb_gamma, options).second;
+    return {.expand_to_rgba = convert_to_rgba};
+}
+
+inline SourceImage load_source_image(Device* device, Stream* stream, const TextureLoader::Options& options)
 {
     SourceImage source_image;
     if (DDSFile::detect_dds_file(stream)) {
         source_image.dds_file = ref(new DDSFile(stream));
         source_image.format = get_format(DXGI_FORMAT(source_image.dds_file->dxgi_format()));
-    } else if (Bitmap::detect_file_format(stream) != Bitmap::FileFormat::unknown) {
-        source_image.bitmap = ref(new Bitmap(stream));
+    } else if (auto file_format = Bitmap::detect_file_format(stream); file_format != Bitmap::FileFormat::unknown) {
+        const Bitmap::ReadOptions read_options = get_bitmap_read_options(device, stream, file_format, options);
+        source_image.bitmap = ref(new Bitmap(stream, file_format, read_options));
     }
     return source_image;
 }
 
-inline SourceImage load_source_image(const std::filesystem::path& path)
+inline Format apply_dds_srgb_mode(Format format, SRGBMode mode)
+{
+    if (mode == SRGBMode::automatic)
+        return format;
+
+    // Reinterpret the stored texels without changing their encoding or layout.
+    static constexpr std::pair<Format, Format> FORMAT_PAIRS[]{
+        {Format::rgba8_unorm, Format::rgba8_unorm_srgb},
+        {Format::bgra8_unorm, Format::bgra8_unorm_srgb},
+        {Format::bgrx8_unorm, Format::bgrx8_unorm_srgb},
+        {Format::bc1_unorm, Format::bc1_unorm_srgb},
+        {Format::bc2_unorm, Format::bc2_unorm_srgb},
+        {Format::bc3_unorm, Format::bc3_unorm_srgb},
+        {Format::bc7_unorm, Format::bc7_unorm_srgb},
+    };
+    for (const auto& [linear, srgb] : FORMAT_PAIRS) {
+        if (format == linear || format == srgb)
+            return mode == SRGBMode::srgb ? srgb : linear;
+    }
+    return format;
+}
+
+inline SourceImage
+load_source_image(Device* device, const std::filesystem::path& path, const TextureLoader::Options& options)
 {
     FileStream stream(path, FileStream::Mode::read);
-    return load_source_image(&stream);
+    return load_source_image(device, &stream, options);
+}
+
+inline SourceImage convert_source_image(Device* device, SourceImage source_image, const TextureLoader::Options& options)
+{
+    if (source_image.bitmap)
+        return convert_bitmap(device, std::move(source_image.bitmap), options);
+    if (source_image.dds_file)
+        source_image.format = apply_dds_srgb_mode(source_image.format, options.srgb_mode);
+    return source_image;
 }
 
 inline SourceImage load_and_convert_source_image(Device* device, Stream* stream, const TextureLoader::Options& options)
 {
-    SourceImage source_image = load_source_image(stream);
-    if (source_image.bitmap) {
-        source_image = convert_bitmap(device, std::move(source_image.bitmap), options);
-    }
-    return source_image;
+    return convert_source_image(device, load_source_image(device, stream, options), options);
 }
 
 inline SourceImage
 load_and_convert_source_image(Device* device, const std::filesystem::path& path, const TextureLoader::Options& options)
 {
-    SourceImage source_image = load_source_image(path);
-    if (source_image.bitmap) {
-        source_image = convert_bitmap(device, std::move(source_image.bitmap), options);
+    // Decode and close the file before converting. Conversion may wait on nested pool work (resampling), and the
+    // waiting worker runs other queued loads meanwhile; holding the file open would nest one open handle per queued
+    // load and can exhaust the open file limit for large batches.
+    return convert_source_image(device, load_source_image(device, path, options), options);
+}
+
+inline SourceImage load_and_convert_source_image(
+    Device* device,
+    const TextureLoader::EncodedImageView& image,
+    const TextureLoader::Options& options
+)
+{
+    try {
+        MemoryStream stream(image.data.data(), image.data.size());
+        return load_and_convert_source_image(device, &stream, options);
+    } catch (const std::exception& e) {
+        SGL_THROW("Failed to decode image '{}': {}", image.name.empty() ? "<memory>" : image.name, e.what());
     }
-    return source_image;
 }
 
 inline ref<Texture> create_texture(
@@ -410,17 +539,27 @@ inline ref<Texture> create_texture(
             }
         }
 
-        return device->create_texture({
+        const uint32_t mip_count = dds_file->mip_count() - first_mip;
+        ref<Texture> texture = device->create_texture({
             .type = texture_type,
             .format = source_image.format,
             .width = width,
             .height = height,
             .depth = depth,
             .array_length = dds_file->array_size(),
-            .mip_count = dds_file->mip_count() - first_mip,
+            .mip_count = mip_count,
             .usage = options.usage,
-            .data = subresource_data,
         });
+        // Upload all layers and mips with one staging allocation on the batch's command encoder. Subresource data
+        // is ordered by layer, then mip, as upload_texture_data expects.
+        command_encoder->upload_texture_data(
+            texture,
+            SubresourceRange{.layer = 0, .layer_count = layer_count, .mip = 0, .mip_count = mip_count},
+            uint3(0),
+            uint3(-1),
+            subresource_data
+        );
+        return texture;
     } else {
         SGL_THROW("Unsupported source image type");
     }
@@ -428,9 +567,9 @@ inline ref<Texture> create_texture(
 
 // Estimate temporary CPU memory per texture to choose a batch size, not to predict exact process peak memory.
 // Take the largest decode/conversion working set, then conservatively add output and upload staging storage.
-// File inputs include decoding and their source bitmap; caller-owned bitmap storage and final GPU textures are
-// excluded. Format expansion, codec scratch and upload overhead are estimates rather than backend-specific allocation
-// accounting.
+// File and encoded inputs include decoding and their source bitmap; caller-owned bitmap and encoded-byte storage,
+// and final GPU textures are excluded. Format expansion, codec scratch and upload overhead are estimates rather than
+// backend-specific allocation accounting.
 inline size_t estimate_texture_load_memory(
     const Bitmap::Info& info,
     const TextureLoader::Options& options,
@@ -485,20 +624,21 @@ inline size_t estimate_source_memory(const Bitmap* bitmap, const TextureLoader::
     );
 }
 
-inline size_t estimate_source_memory(const std::filesystem::path& path, const TextureLoader::Options& options)
+inline size_t estimate_source_memory(Stream* stream, const TextureLoader::Options& options)
 {
-    FileStream stream(path, FileStream::Mode::read);
-    const size_t encoded = stream.size();
-    if (DDSFile::detect_dds_file(&stream)) {
-        // Allow file storage and an upload copy, with heuristic fixed overhead and 12.5% padding.
+    const size_t encoded = stream->size();
+    if (DDSFile::detect_dds_file(stream)) {
+        // DDSFile copies encoded data from either stream type; allow that copy and upload staging.
+        // A borrowed encoded-image source is not counted here.
         const size_t estimate = 2 * encoded + 65536;
         return estimate + div_round_up(estimate, size_t(8));
     }
-    const auto format = Bitmap::detect_file_format(&stream);
-    const auto info = Bitmap::read_info(&stream, format);
+    const auto format = Bitmap::detect_file_format(stream);
+    const auto info = Bitmap::read_info(stream, format);
     const size_t pixels = size_t(info.width) * info.height * info.channel_count;
     const size_t decoded = pixels * DataStruct::type_size(info.component_type);
-    // Cover the result plus image-sized codec scratch (including encoded input).
+    // Cover the result plus image-sized codec scratch, including a possible copy of encoded input.
+    // A borrowed encoded-image source is not counted here.
     size_t decode_peak_bytes = encoded + 2 * decoded;
 #if !SGL_HAS_OPENEXR
     if (format == Bitmap::FileFormat::exr)
@@ -508,6 +648,23 @@ inline size_t estimate_source_memory(const std::filesystem::path& path, const Te
     return estimate_texture_load_memory(info, options, decode_peak_bytes, true);
 }
 
+inline size_t estimate_source_memory(const std::filesystem::path& path, const TextureLoader::Options& options)
+{
+    FileStream stream(path, FileStream::Mode::read);
+    return estimate_source_memory(&stream, options);
+}
+
+inline size_t
+estimate_source_memory(const TextureLoader::EncodedImageView& image, const TextureLoader::Options& options)
+{
+    try {
+        MemoryStream stream(image.data.data(), image.data.size());
+        return estimate_source_memory(&stream, options);
+    } catch (const std::exception& e) {
+        SGL_THROW("Failed to inspect image '{}': {}", image.name.empty() ? "<memory>" : image.name, e.what());
+    }
+}
+
 inline SourceImage
 load_and_convert_source_image(Device* device, const Bitmap* bitmap, const TextureLoader::Options& options)
 {
@@ -515,8 +672,8 @@ load_and_convert_source_image(Device* device, const Bitmap* bitmap, const Textur
 }
 
 /// Load ordered batches within an estimated memory budget.
-/// Source is std::filesystem::path or const Bitmap*; options has one entry per source.
-/// Caller-owned bitmaps must remain alive until this function returns.
+/// Source is std::filesystem::path, const Bitmap*, or EncodedImageView; options has one entry per source.
+/// Caller-owned bitmaps and encoded bytes must remain alive until this function returns.
 /// consume(begin, images, handles) runs on the calling thread after launching each batch's tasks.
 /// begin is the batch's offset in sources; images and handles use batch-local indices.
 /// The callback clears each handle slot before waiting and releasing that task, then accesses its image.
@@ -761,6 +918,39 @@ TextureLoader::load_textures(std::span<const std::filesystem::path> paths, std::
         [&](size_t begin, auto images, auto tasks)
         {
             auto batch = create_textures(m_device, m_blitter, images, tasks, options.subspan(begin, images.size()));
+            std::move(batch.begin(), batch.end(), textures.begin() + begin);
+        }
+    );
+    return textures;
+}
+
+std::vector<ref<Texture>>
+TextureLoader::load_textures(std::span<const EncodedImageView> images, std::optional<Options> options_)
+{
+    std::vector<Options> options(images.size(), options_.value_or(Options{}));
+    return load_textures(images, options);
+}
+
+std::vector<ref<Texture>>
+TextureLoader::load_textures(std::span<const EncodedImageView> images, std::span<const Options> options)
+{
+    SGL_CHECK(images.size() == options.size(), "Number of options must be equal to the number of images");
+
+    std::vector<ref<Texture>> textures(images.size());
+    load_batches<EncodedImageView>(
+        m_device,
+        images,
+        options,
+        m_memory_budget,
+        [&](size_t begin, auto source_images, auto tasks)
+        {
+            auto batch = create_textures(
+                m_device,
+                m_blitter,
+                source_images,
+                tasks,
+                options.subspan(begin, source_images.size())
+            );
             std::move(batch.begin(), batch.end(), textures.begin() + begin);
         }
     );

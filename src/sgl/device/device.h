@@ -579,9 +579,12 @@ public:
     ref<SlangSession> create_slang_session(SlangSessionDesc desc);
 
     /// Load a slang module by name.
+    /// Returns the existing module if load_module already loaded the same name and that module is still alive.
     ref<SlangModule> load_module(std::string_view module_name);
 
     /// Load a slang module from source code.
+    /// Returns the existing module if load_module_from_source already loaded the same name, source and path
+    /// and that module is still alive.
     ref<SlangModule> load_module_from_source(
         std::string_view module_name,
         std::string_view source,
@@ -620,6 +623,8 @@ public:
     ref<ShaderObject> create_root_shader_object(const ShaderProgram* shader_program);
 
     /// Create a shader object from a type layout.
+    /// For a reflected parameter block, pass the field's type layout, including the container,
+    /// so the backend can select the block's storage layout.
     ref<ShaderObject> create_shader_object(const TypeLayoutReflection* type_layout);
 
     /// Create a shader object from a reflection cursor.
@@ -689,6 +694,30 @@ public:
         CommandQueueType queue = CommandQueueType::graphics,
         NativeHandle cuda_stream = {}
     );
+
+    /**
+     * \brief Start keeping every command buffer submitted to this device alive.
+     *
+     * Until the matching call to \c end_retain_command_buffers, the device holds a reference to each
+     * command buffer passed to \c submit_command_buffers. Calls may be nested; a command buffer
+     * submitted in an inner scope is also retained by the enclosing scopes.
+     *
+     * This exists for work that is recorded for later execution, with no completion the device can
+     * track. The case in mind is a submission to a CUDA stream that is being captured into a CUDA
+     * graph: the graph's nodes point into the command buffers' memory, so they must outlive the graph.
+     */
+    void begin_retain_command_buffers();
+
+    /**
+     * \brief Stop the innermost retain scope started with \c begin_retain_command_buffers.
+     *
+     * \return The command buffers submitted since the matching begin call, in submission order. The
+     * caller now owns the references the device was holding for this scope.
+     */
+    std::vector<ref<CommandBuffer>> end_retain_command_buffers();
+
+    /// True if a retain scope started with \c begin_retain_command_buffers is open.
+    bool is_retaining_command_buffers() const { return !m_retained_command_buffers.empty(); }
 
     /**
      * \brief Check if a submission is finished executing.
@@ -937,6 +966,9 @@ private:
     Slang::ComPtr<rhi::ICommandQueue> m_rhi_graphics_queue;
 
     ref<Fence> m_global_fence;
+
+    /// One list per open retain scope (see begin_retain_command_buffers), innermost last.
+    std::vector<std::vector<ref<CommandBuffer>>> m_retained_command_buffers;
 
     // Imported buffers and the semaphore must be released before the CUDA context.
     bool m_supports_cuda_interop{false};
@@ -1219,9 +1251,12 @@ SGL_API void convert_coop_vec_matrix(
 SGL_API ref<SlangSession> create_slang_session(SlangSessionDesc desc);
 
 /// Load a slang module by name.
+/// Returns the existing module if load_module already loaded the same name and that module is still alive.
 SGL_API ref<SlangModule> load_module(std::string_view module_name);
 
 /// Load a slang module from source code.
+/// Returns the existing module if load_module_from_source already loaded the same name, source and path
+/// and that module is still alive.
 SGL_API ref<SlangModule> load_module_from_source(
     std::string_view module_name,
     std::string_view source,
@@ -1254,6 +1289,8 @@ SGL_API ref<ShaderProgram> load_program(
 SGL_API ref<ShaderObject> create_root_shader_object(const ShaderProgram* shader_program);
 
 /// Create a shader object from a type layout.
+/// For a reflected parameter block, pass the field's type layout, including the container,
+/// so the backend can select the block's storage layout.
 SGL_API ref<ShaderObject> create_shader_object(const TypeLayoutReflection* type_layout);
 
 /// Create a shader object from a reflection cursor.

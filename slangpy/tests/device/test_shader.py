@@ -48,6 +48,30 @@ def test_load_module(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_rename_entry_point(device_type: spy.DeviceType):
+    device = helpers.get_device(type=device_type)
+    module = device.load_module("test_shader_foo.slang")
+    main_b = module.entry_point("main_b")
+
+    renamed = main_b.rename("renamed_b")
+    assert renamed.name == "renamed_b"
+    assert renamed.stage == spy.ShaderStage.compute
+    assert renamed.layout.compute_thread_group_size == [16, 8, 1]
+
+    copied = main_b.with_name("copied_b")
+    assert copied.name == "copied_b"
+    assert copied.stage == spy.ShaderStage.compute
+
+    # Renaming returns a new entry point and keeps the original.
+    assert main_b.name == "main_b"
+
+    # A renamed entry point links under its new name.
+    program = device.slang_session.link_program(modules=[module], entry_points=[renamed])
+    assert program.layout.entry_points[0].name_override == "renamed_b"
+    assert program.layout.entry_points[0].compute_thread_group_size == [16, 8, 1]
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_load_module_from_source(test_id: str, device_type: spy.DeviceType):
     device = helpers.get_device(type=device_type)
 
@@ -116,6 +140,54 @@ def test_load_module_from_source_dedup(test_id: str, device_type: spy.DeviceType
     assert module_d is not None
     assert module_c.name == f"dedup_name_1_{test_id}"
     assert module_d.name == f"dedup_name_2_{test_id}"
+    assert module_c is not module_d
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_load_module_reuses_module(device_type: spy.DeviceType):
+    device = helpers.get_device(type=device_type)
+
+    # Loading the same module by name again returns the live module.
+    module_a = device.load_module("test_shader_foo.slang")
+    module_b = device.load_module("test_shader_foo.slang")
+    assert module_a is module_b
+    assert device.slang_session.load_module("test_shader_foo.slang") is module_a
+
+    # Composing always creates a new module, even with the same name and inputs.
+    composed_a = device.slang_session.compose_modules("reuse_composed", [module_a])
+    composed_b = device.slang_session.compose_modules("reuse_composed", [module_a])
+    assert composed_a is not composed_b
+
+    # Once released, the module can be loaded again.
+    del module_a, module_b, composed_a, composed_b
+    module_c = device.load_module("test_shader_foo.slang")
+    assert len(module_c.entry_points) == 4
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_load_module_from_source_reuses_module(test_id: str, device_type: spy.DeviceType):
+    device = helpers.get_device(type=device_type)
+
+    source = """
+        [shader("compute")]
+        [numthreads(1, 1, 1)]
+        void main(uint3 tid: SV_DispatchThreadID) { }
+    """
+
+    # Loading the same name and source again returns the live module.
+    name = f"reuse_{test_id}"
+    module_a = device.load_module_from_source(module_name=name, source=source)
+    module_b = device.load_module_from_source(module_name=name, source=source)
+    assert module_a is module_b
+
+    # The session and device entry points share the same modules.
+    assert device.slang_session.load_module_from_source(module_name=name, source=source) is module_a
+
+    # Once released, the module can be loaded again.
+    del module_a, module_b
+    module_c = device.load_module_from_source(module_name=name, source=source)
+    assert module_c.name == name
+    assert module_c.entry_point("main") is not None
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)

@@ -694,6 +694,18 @@ TEST_CASE("path_alias_reuses_environment")
         REQUIRE(platform::delete_junction(alias));
 }
 
+TEST_CASE("unicode_path")
+{
+    // LMDB expects UTF-8 paths on Windows.
+    const auto path
+        = testing::get_case_temp_directory() / std::filesystem::path(u8"\u00e9t\u00e9_\u65e5\u672c") / "cache";
+    LMDBCache cache(path);
+    Blob key{1}, value{2, 3}, result;
+    cache.set(key, value);
+    CHECK(cache.get_readonly(key, result));
+    CHECK(result == value);
+}
+
 TEST_CASE("environment_options")
 {
     auto path = testing::get_case_temp_directory() / "cache";

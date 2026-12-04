@@ -107,6 +107,30 @@ TEST_CASE_GPU("shader")
         CHECK_EQ(paths[1].filename(), "_testshader_struct.slang");
         CHECK_EQ(paths[2].filename(), "print.slang");
     }
+
+    // Loading a live module again returns the same module.
+    SUBCASE("reuse_loaded_module")
+    {
+        ref<SlangModule> a = ctx.device->load_module((dir / "_testshader_simple.slang").string());
+        ref<SlangModule> b = ctx.device->load_module((dir / "_testshader_simple.slang").string());
+        CHECK_EQ(a, b);
+
+        const char* source = "[shader(\"compute\")] [numthreads(1, 1, 1)] void main() {}";
+        ref<SlangModule> c = ctx.device->load_module_from_source("_testshader_reuse_source", source);
+        ref<SlangModule> d = ctx.device->load_module_from_source("_testshader_reuse_source", source);
+        CHECK_EQ(c, d);
+    }
+
+    // A module that no longer keeps the session alive is not handed out again.
+    SUBCASE("no_reuse_after_breaking_session_reference")
+    {
+        const char* source = "[shader(\"compute\")] [numthreads(1, 1, 1)] void main() {}";
+        ref<SlangModule> a = ctx.device->load_module_from_source("_testshader_reuse_broken", source);
+        a->break_strong_reference_to_session();
+        ref<SlangModule> b = ctx.device->load_module_from_source("_testshader_reuse_broken", source);
+        CHECK_NE(a, b);
+        CHECK_EQ(ctx.device->load_module_from_source("_testshader_reuse_broken", source), b);
+    }
 }
 
 TEST_SUITE_END();

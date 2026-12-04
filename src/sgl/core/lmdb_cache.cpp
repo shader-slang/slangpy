@@ -4,6 +4,7 @@
 
 #include "sgl/core/error.h"
 #include "sgl/core/platform.h"
+#include "sgl/core/string.h"
 
 #include <chrono>
 #include <cstring>
@@ -519,7 +520,7 @@ LMDBCache::DB LMDBCache::open_db(const std::filesystem::path& path, const Option
     // Every read is scoped to a transaction. Do not retain reader slots in TLS:
     // in particular, Windows thread-exit callbacks can race environment teardown.
     int flags = MDB_NOTLS | (options.nosync ? MDB_NOSYNC : 0);
-    if (int result = mdb_env_open(db.env, abs_path.string().c_str(), flags, 0664); result != MDB_SUCCESS)
+    if (int result = mdb_env_open(db.env, string::from_path(abs_path).c_str(), flags, 0664); result != MDB_SUCCESS)
         LMDB_THROW("Failed to open environment", result);
 
     ScopedTransaction txn(db.env);

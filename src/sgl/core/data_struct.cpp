@@ -1134,7 +1134,7 @@ private:
                     InvokeNode* node;
                     c.invoke(
                         &node,
-                        imm((void*)math::float16_to_float32),
+                        imm((void*)static_cast<float (*)(uint16_t) noexcept>(math::float16_to_float32)),
                         FuncSignature::build<float, uint16_t>(CallConvId::kHost)
                     );
                     node->setArg(0, tmp);
@@ -1219,7 +1219,7 @@ private:
                     InvokeNode* node;
                     c.invoke(
                         &node,
-                        imm((void*)math::float32_to_float16),
+                        imm((void*)static_cast<uint16_t (*)(float) noexcept>(math::float32_to_float16)),
                         FuncSignature::build<uint16_t, float>(CallConvId::kHost)
                     );
                     node->setArg(0, reg.xmm);

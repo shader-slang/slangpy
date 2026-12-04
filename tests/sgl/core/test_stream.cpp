@@ -173,6 +173,9 @@ TEST_CASE("FileStream")
 
         stream.write("12345678", 8);
         CHECK_EQ(stream.tell(), 8);
+        // The size includes data that is not flushed yet.
+        CHECK_EQ(stream.size(), 8);
+        CHECK_EQ(stream.tell(), 8);
         stream.flush();
         CHECK_EQ(stream.size(), 8);
 
@@ -226,6 +229,12 @@ TEST_CASE("FileStream")
         stream.read(buffer, 8);
         CHECK(std::memcmp(buffer, "12345678", 8) == 0);
         CHECK_EQ(stream.tell(), 8);
+
+        // Querying the size keeps the position.
+        CHECK_EQ(stream.size(), 16);
+        CHECK_EQ(stream.tell(), 8);
+        stream.read(buffer, 4);
+        CHECK(std::memcmp(buffer, "abcd", 4) == 0);
 
         stream.seek(0);
         CHECK_EQ(stream.tell(), 0);

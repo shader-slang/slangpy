@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import struct
 from typing import Any, Optional, Sequence
@@ -97,6 +98,7 @@ def write_read_test(
     assert info.pixel_format == b2.pixel_format
     assert info.component_type == b2.component_type
     assert info.channel_count == b2.channel_count
+    assert info.srgb_gamma == b2.srgb_gamma
 
     assert b1.pixel_format == b2.pixel_format
     assert b1.component_type == b2.component_type
@@ -154,6 +156,29 @@ def test_bitmap_vflip():
     assert np.all(a == img)
     b.vflip()
     assert np.all(a == np.flip(img, 0))
+
+
+@pytest.mark.parametrize(
+    "dtype,alpha",
+    [(np.uint8, 255), (np.uint16, 65535), (np.float16, 1.0), (np.float32, 1.0)],
+)
+@pytest.mark.parametrize("srgb", [False, True])
+@pytest.mark.parametrize("size", [(1, 1), (7, 5), (64, 3)])
+def test_convert_rgb_to_rgba_appends_opaque_alpha(
+    dtype: type, alpha: float, srgb: bool, size: tuple[int, int]
+) -> None:
+    rng = np.random.default_rng(5)
+    shape = (size[1], size[0], 3)
+    if np.issubdtype(dtype, np.integer):
+        data = rng.integers(0, np.iinfo(dtype).max, shape, endpoint=True).astype(dtype)
+    else:
+        data = rng.random(shape).astype(dtype)
+    bitmap = Bitmap(data, Bitmap.PixelFormat.rgb, srgb_gamma=srgb)
+    result = bitmap.convert(Bitmap.PixelFormat.rgba, bitmap.component_type, srgb)
+    out = np.asarray(result)
+    assert result.srgb_gamma == srgb
+    np.testing.assert_array_equal(out[..., :3], data)
+    np.testing.assert_array_equal(out[..., 3], np.full(shape[:2], alpha, dtype))
 
 
 def test_bitmap_from_non_contiguous_array():
@@ -281,6 +306,7 @@ def test_png_transfer_metadata(
     assert bitmap.srgb_gamma is (
         (bit_depth == 8 and channels in (3, 4)) if expected is None else expected
     )
+    assert Bitmap.read_info(path).srgb_gamma is bitmap.srgb_gamma
     assert np.asarray(bitmap).dtype == (np.uint8 if bit_depth == 8 else np.uint16)
     np.testing.assert_array_equal(np.asarray(bitmap).reshape(-1), [value] * channels)
     # Transfer tags affect color fields, never the alpha channel or stored samples.
@@ -341,6 +367,8 @@ def test_png_read_bit_depth(bit_depth: int, channels: int, from_memory: bool):
     assert bitmap.width == 4
     assert bitmap.height == 2
     assert bitmap.channel_count == channels
+    if not from_memory:
+        assert Bitmap.read_info(path).srgb_gamma is bitmap.srgb_gamma
     actual = np.array(bitmap, copy=False)
     assert actual.dtype == dtype
     np.testing.assert_array_equal(actual, expected[:, :, 0] if channels == 1 else expected)
@@ -402,6 +430,14 @@ def test_dds_read(item: tuple[str, int, int, Bitmap.PixelFormat, Bitmap.Componen
     assert bmp.pixel_format == pixel_format
     assert bmp.component_type == component_type
     assert bmp.srgb_gamma == srgb
+
+    info = Bitmap.read_info(dds_dir / filename)
+    assert info.width == width
+    assert info.height == height
+    assert info.pixel_format == pixel_format
+    assert info.component_type == component_type
+    assert info.channel_count == bmp.channel_count
+    assert info.srgb_gamma == srgb
     assert not bmp.empty()
     assert bmp.buffer_size > 0
 
@@ -435,6 +471,27 @@ def test_dds_write_rejected_before_open(tmp_path: Path):
         bmp.write(path, format=Bitmap.FileFormat.dds)
 
     assert path.read_bytes() == original
+
+
+def test_threaded_writes_roundtrip_and_report_errors(tmp_path: Path) -> None:
+    png_data = np.arange(16 * 16 * 4, dtype=np.uint8).reshape(16, 16, 4)
+    exr_data = np.arange(16 * 16 * 4, dtype=np.float32).reshape(16, 16, 4) / 10
+    png = Bitmap(png_data)
+    exr = Bitmap(exr_data)
+    png_path = tmp_path / "threaded.png"
+    exr_path = tmp_path / "threaded.exr"
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        png_write = pool.submit(png.write, png_path)
+        exr_write = pool.submit(exr.write, exr_path)
+        bad_write = pool.submit(png.write, tmp_path / "unsupported.dds")
+        png_write.result()
+        exr_write.result()
+        with pytest.raises(RuntimeError, match="writing DDS files is not supported"):
+            bad_write.result()
+
+    np.testing.assert_array_equal(np.asarray(Bitmap(png_path)), png_data)
+    np.testing.assert_array_equal(np.asarray(Bitmap(exr_path)), exr_data)
 
 
 if __name__ == "__main__":
