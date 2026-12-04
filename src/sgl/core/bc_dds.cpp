@@ -35,8 +35,9 @@ BCCompressedImage bc_compressed_image_from_dds(const DDSFile& dds)
         uint32_t row_pitch, slice_pitch;
         dds.get_subresource_pitch(mip, &row_pitch, &slice_pitch);
 
-        std::vector<uint8_t> data(slice_pitch);
-        std::memcpy(data.data(), dds.get_subresource_data(mip, 0), slice_pitch);
+        // Range construction copies directly without zero-filling first.
+        const uint8_t* src = static_cast<const uint8_t*>(dds.get_subresource_data(mip, 0));
+        std::vector<uint8_t> data(src, src + slice_pitch);
         mips.emplace_back(mip_width, mip_height, std::move(data));
     }
 
@@ -57,12 +58,11 @@ void bc_compressed_image_to_dds(const BCCompressedImage& image, Stream* stream)
         total_size += mip.data().size();
     }
 
-    std::vector<uint8_t> resource_data(total_size);
-    size_t offset = 0;
-    for (const auto& mip : image.mip_levels()) {
-        std::memcpy(resource_data.data() + offset, mip.data().data(), mip.data().size());
-        offset += mip.data().size();
-    }
+    // Append into reserved storage so the buffer is never zero-filled.
+    std::vector<uint8_t> resource_data;
+    resource_data.reserve(total_size);
+    for (const auto& mip : image.mip_levels())
+        resource_data.insert(resource_data.end(), mip.data().begin(), mip.data().end());
 
     DDSFile::write_dds(
         stream,

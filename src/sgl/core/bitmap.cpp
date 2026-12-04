@@ -2856,23 +2856,24 @@ void Bitmap::resample(
 
     // Work in float32 for precision, even for float16 inputs.
     const bool is_float16 = m_component_type == ComponentType::float16;
-    std::vector<float> src_float_storage;
+    // Scratch buffers are fully overwritten before being read, so allocate them without zero-filling.
+    std::unique_ptr<float[]> src_float_storage;
     const float* src_ptr;
     if (is_float16) {
-        src_float_storage.resize(total_src);
-        math::float16_to_float32(src_float_storage.data(), data_as<uint16_t>(), total_src);
-        src_ptr = src_float_storage.data();
+        src_float_storage = std::make_unique_for_overwrite<float[]>(total_src);
+        math::float16_to_float32(src_float_storage.get(), data_as<uint16_t>(), total_src);
+        src_ptr = src_float_storage.get();
     } else {
         src_ptr = data_as<float>();
     }
 
     // Fast path: exact 2x box downsampling (e.g. mip generation) needs no per-call filter weights or intermediate.
     if (std::holds_alternative<BoxFilter>(filter) && src_w == 2 * dst_width && src_h == 2 * dst_height) {
-        std::vector<float> dst_float_storage;
+        std::unique_ptr<float[]> dst_float_storage;
         float* dst_ptr = target->data_as<float>();
         if (is_float16) {
-            dst_float_storage.resize(total_dst);
-            dst_ptr = dst_float_storage.data();
+            dst_float_storage = std::make_unique_for_overwrite<float[]>(total_dst);
+            dst_ptr = dst_float_storage.get();
         }
         const size_t src_row_pitch = size_t(src_w) * channels * sizeof(float);
         const size_t dst_row_pitch = size_t(dst_width) * channels * sizeof(float);
@@ -2910,7 +2911,7 @@ void Bitmap::resample(
     auto do_resample = [&](const auto& f)
     {
         const float* h_input = src_ptr;
-        std::vector<float> intermediate;
+        std::unique_ptr<float[]> intermediate;
 
         if (needs_h) {
             // Horizontal pass: resample each row from src_w to dst_width.
@@ -2921,7 +2922,7 @@ void Bitmap::resample(
                 h_resampler.set_clamp(clamp);
 
             size_t total_inter = static_cast<size_t>(dst_width) * src_h * channels;
-            intermediate.resize(total_inter);
+            intermediate = std::make_unique_for_overwrite<float[]>(total_inter);
             thread::parallel_for(
                 thread::blocked_range<uint32_t>(0, src_h, 100),
                 [&](const thread::blocked_range<uint32_t>& range)
@@ -2940,7 +2941,7 @@ void Bitmap::resample(
         }
 
         // Source for vertical pass: intermediate if H was done, otherwise original.
-        const float* v_input = needs_h ? intermediate.data() : src_ptr;
+        const float* v_input = needs_h ? intermediate.get() : src_ptr;
         uint32_t v_input_width = needs_h ? dst_width : src_w;
 
         if (needs_v) {
@@ -2949,7 +2950,7 @@ void Bitmap::resample(
             v_resampler.set_boundary_condition(bc.second);
             v_resampler.set_clamp(clamp);
 
-            std::vector<float> dst_float(total_dst);
+            auto dst_float = std::make_unique_for_overwrite<float[]>(total_dst);
             thread::parallel_for(
                 thread::blocked_range<uint32_t>(0, dst_width, 100),
                 [&](const thread::blocked_range<uint32_t>& range)
@@ -2972,13 +2973,13 @@ void Bitmap::resample(
         }
     };
 
-    std::vector<float> dst_float = std::visit(do_resample, filter);
+    std::unique_ptr<float[]> dst_float = std::visit(do_resample, filter);
 
     // Write output to target bitmap.
     if (is_float16) {
-        math::float32_to_float16(target->data_as<uint16_t>(), dst_float.data(), total_dst);
+        math::float32_to_float16(target->data_as<uint16_t>(), dst_float.get(), total_dst);
     } else {
-        std::memcpy(target->data(), dst_float.data(), total_dst * sizeof(float));
+        std::memcpy(target->data(), dst_float.get(), total_dst * sizeof(float));
     }
 }
 
