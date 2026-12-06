@@ -4,6 +4,7 @@ pre-commit
 pytest
 pytest-xdist
 pytest-cov
+pytest-timeout
 pyright[nodejs]
 deepdiff
 isort

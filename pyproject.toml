@@ -85,3 +85,9 @@ reportInvalidTypeForm = "warning"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# Turn hangs (e.g. GPU driver deadlocks) into loud failures with a stack dump instead of
+# stalling CI until its job limit (issue #1313). Python signal handlers never fire inside a
+# native call; the thread method works whenever the stuck thread is not holding the GIL
+# (sgl's blocking waits release it).
+timeout = 600
+timeout_method = "thread"
