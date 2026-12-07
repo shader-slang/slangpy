@@ -113,6 +113,7 @@ enum class Feature : uint32_t {
     conservative_rasterization3 = static_cast<uint32_t>(rhi::Feature::ConservativeRasterization3),
     programmable_sample_positions1 = static_cast<uint32_t>(rhi::Feature::ProgrammableSamplePositions1),
     programmable_sample_positions2 = static_cast<uint32_t>(rhi::Feature::ProgrammableSamplePositions2),
+    linear_algebra1 = static_cast<uint32_t>(rhi::Feature::LinearAlgebra1),
     // Vulkan specific features
     shader_resource_min_lod = static_cast<uint32_t>(rhi::Feature::ShaderResourceMinLod),
     shader_abort = static_cast<uint32_t>(rhi::Feature::ShaderAbort),
@@ -204,6 +205,7 @@ SGL_ENUM_INFO(
         {Feature::conservative_rasterization3, "conservative_rasterization3"},
         {Feature::programmable_sample_positions1, "programmable_sample_positions1"},
         {Feature::programmable_sample_positions2, "programmable_sample_positions2"},
+        {Feature::linear_algebra1, "linear_algebra1"},
         {Feature::shader_resource_min_lod, "shader_resource_min_lod"},
         {Feature::shader_abort, "shader_abort"},
         {Feature::subgroup_partitioned_ext, "subgroup_partitioned_ext"},

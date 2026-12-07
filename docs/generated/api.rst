@@ -5231,6 +5231,10 @@ Device
         :type: Feature
         :value: Feature.programmable_sample_positions2
 
+    .. py:attribute:: slangpy.Feature.linear_algebra1
+        :type: Feature
+        :value: Feature.linear_algebra1
+
     .. py:attribute:: slangpy.Feature.shader_resource_min_lod
         :type: Feature
         :value: Feature.shader_resource_min_lod
