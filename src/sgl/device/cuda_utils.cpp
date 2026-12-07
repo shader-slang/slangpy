@@ -256,7 +256,7 @@ inline int get_device_attribute(CUdevice device, CUdevice_attribute attribute)
     return value;
 }
 
-CUdevice Device::select_device(const sgl::Device* device)
+Device::Device(const sgl::Device* device)
 {
     SGL_CHECK_NOT_NULL(device);
     SGL_CHECK(rhiCudaDriverApiInit(), "Failed to load CUDA driver API.");
@@ -287,37 +287,15 @@ CUdevice Device::select_device(const sgl::Device* device)
     if (selected_device < 0)
         SGL_THROW("No compatible CUDA device found.");
 
-    CUdevice cu_device;
-    SGL_CU_CHECK(cuDeviceGet(&cu_device, selected_device));
-    return cu_device;
-}
+    SGL_CU_CHECK(cuDeviceGet(&m_device, selected_device));
+    m_primary_context.emplace(m_device);
+    m_context = m_primary_context->context();
 
-ref<Device> Device::create_for_adapter(const std::optional<AdapterLUID>& adapter_luid)
-{
-    try {
-        if (!rhiCudaDriverApiInit())
-            return nullptr;
-        // The driver API stays loaded: rhiCudaDriverApiInit() is reference counted and sgl never shuts it down.
-        SGL_CU_CHECK(cuInit(0));
-
-        int device_count;
-        SGL_CU_CHECK(cuDeviceGetCount(&device_count));
-        int selected_device = -1;
-        if (adapter_luid)
-            selected_device = find_device_by_luid(device_count, *adapter_luid);
-        else if (device_count == 1)
-            selected_device = 0;
-        if (selected_device < 0)
-            return nullptr;
-
-        CUdevice cu_device;
-        SGL_CU_CHECK(cuDeviceGet(&cu_device, selected_device));
-        return make_ref<Device>(cu_device);
-    } catch (const std::exception& e) {
-        // The CUDA device is created again after the graphics device, which reports the error.
-        log_debug("Creating the CUDA device ahead of the graphics device failed: {}", e.what());
-        return nullptr;
-    }
+    char name[256];
+    SGL_CU_CHECK(cuDeviceGetName(name, sizeof(name), m_device));
+    int major = get_device_attribute(m_device, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR);
+    int minor = get_device_attribute(m_device, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR);
+    log_debug("Created CUDA context on device \"{}\" (architecture {}.{}).", name, major, minor);
 }
 
 Device::Device(CUcontext context)
