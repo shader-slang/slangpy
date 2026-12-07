@@ -154,9 +154,21 @@ inline void convert_coop_vec_matrix_ndarray(
     } else if (src.ndim() == 2) {
         dst_desc.rows = src_desc.rows;
         dst_desc.cols = src_desc.cols;
+        dst_desc.row_col_stride = detail::compute_coop_vec_row_col_stride(
+            dst_desc.rows,
+            dst_desc.cols,
+            dst_desc.element_type,
+            dst_desc.layout
+        );
     } else if (dst.ndim() == 2) {
         src_desc.rows = dst_desc.rows;
         src_desc.cols = dst_desc.cols;
+        src_desc.row_col_stride = detail::compute_coop_vec_row_col_stride(
+            src_desc.rows,
+            src_desc.cols,
+            src_desc.element_type,
+            src_desc.layout
+        );
     } else {
         SGL_THROW("At least one of src or dst must be a 2D array");
     }

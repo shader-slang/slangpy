@@ -101,6 +101,26 @@ def test_matrix_convert_matrix_host(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_matrix_convert_matrix_host_1d(device_type: spy.DeviceType):
+    device = get_coop_vec_device(device_type)
+
+    # A 1D dst array takes its shape from the 2D src array, including the row/column stride.
+    src = np.array([[1, 2, 3, 4], [5, 6, 7, 8]], dtype=np.float32)
+    dst = np.zeros(src.size, dtype=np.float32)
+
+    device.convert_coop_vec_matrix(
+        dst, src, spy.CoopVecMatrixLayout.column_major, spy.CoopVecMatrixLayout.row_major
+    )
+    assert np.allclose(dst, src.T.flatten())
+
+    back = np.zeros_like(src)
+    device.convert_coop_vec_matrix(
+        back, dst, spy.CoopVecMatrixLayout.row_major, spy.CoopVecMatrixLayout.column_major
+    )
+    assert np.allclose(back, src)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_matrix_convert_huge_matrix_host(device_type: spy.DeviceType):
     device = get_coop_vec_device(device_type)
 
