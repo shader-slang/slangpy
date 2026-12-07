@@ -118,6 +118,20 @@ def test_return_value(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_numpy(device_type: spy.DeviceType):
+    module = get_module(device_type)
+
+    x = np.random.rand(16, 4).astype(np.float16)
+    result = module.sum(x)
+    assert np.allclose(result.to_numpy(), x.astype(np.float32).sum(axis=1), rtol=1e-3)
+
+    result = module.scale(x, 2.0, _result="numpy")
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (16, 4)
+    assert np.allclose(result, x * 2)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_out_parameter(device_type: spy.DeviceType):
     module = get_module(device_type)
 
