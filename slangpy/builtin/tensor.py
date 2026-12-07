@@ -13,6 +13,7 @@ from slangpy.reflection import (
     ScalarType,
     VectorType,
     MatrixType,
+    CoopVecType,
     TensorType,
     TensorAccess,
 )
@@ -186,6 +187,17 @@ def create_tensor_marshall(layout: SlangProgramLayout, value: Any):
             d_out,
         )
     elif isinstance(value, ReturnContext):
+        if isinstance(value.slang_type, CoopVecType):
+            # Cooperative vectors have no memory layout, so return them as a tensor of
+            # scalars with an extra innermost dimension.
+            return TensorMarshall(
+                layout,
+                value.slang_type.element_type,
+                value.bind_context.call_dimensionality + 1,
+                True,
+                None,
+                None,
+            )
         return TensorMarshall(
             layout,
             value.slang_type,

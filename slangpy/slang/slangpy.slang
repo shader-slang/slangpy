@@ -21,6 +21,7 @@ __include "tensorcommon.slang";
 __include "tensor.slang";
 __include "difftensor.slang";
 __include "primaltensor.slang";
+__include "coopvec.slang";
 __include "tensor_indices_generated.slang";
 //__include "tensor_indices_each.slang";
 __include "gridarg.slang";

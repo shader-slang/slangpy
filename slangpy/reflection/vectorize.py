@@ -184,6 +184,26 @@ def scalar_to_sized_vector(marshall_element_type: rt.SlangType, target_type: rt.
     return None
 
 
+def scalar_to_sized_coopvec(marshall_element_type: rt.SlangType, target_type: rt.SlangType):
+    """Attempt to create a cooperative vector type from marshall scalar type to match target
+    cooperative vector type. Used by containers that can hold a scalar and load cooperative vectors.
+    """
+    if not isinstance(marshall_element_type, rt.ScalarType):
+        return None
+    if not isinstance(target_type, rt.CoopVecType):
+        return None
+    if target_type.num_elements == 0:
+        return None
+    if (
+        isinstance(target_type.element_type, rt.ScalarType)
+        and marshall_element_type.slang_scalar_type != target_type.slang_scalar_type
+    ):
+        return None
+    return marshall_element_type.program.find_type_by_name(
+        f"CoopVec<{marshall_element_type.full_name},{target_type.num_elements}>"
+    )
+
+
 def matrix_to_matrix(marshall_type: rt.SlangType, target_type: rt.SlangType):
     """Attempt to match marshall matrix type to target matrix type, allowing for generic element/dims"""
     if not isinstance(marshall_type, rt.MatrixType):

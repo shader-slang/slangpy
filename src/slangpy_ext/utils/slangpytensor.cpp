@@ -510,12 +510,22 @@ void TensorMarshall::read_calldata(
 
 nb::object TensorMarshall::create_output(CallContext* context, NativeBoundVariableRuntime* binding) const
 {
-    SGL_UNUSED(binding);
-
     // Get type, buffer layout and shape.
     ref<refl::Type> dtype = m_slang_element_type;
     ref<TypeLayoutReflection> layout = m_element_layout;
-    auto& shape = context->call_shape();
+    Shape shape = context->call_shape();
+
+    // If the bound type has more dimensions than the tensor element type (e.g. CoopVec<half, N>
+    // returned into a tensor of half), the remaining dimensions become innermost tensor dimensions.
+    if (binding && binding->vector_type() && dtype) {
+        const Shape& vector_shape = binding->vector_type()->shape();
+        size_t element_dims = dtype->num_dims();
+        if (vector_shape.valid() && vector_shape.size() > element_dims) {
+            std::vector<int> extra = vector_shape.as_vector();
+            extra.resize(extra.size() - element_dims);
+            shape = shape + Shape(extra);
+        }
+    }
 
     // Create a new structured buffer for storage.
     BufferDesc buffer_desc;

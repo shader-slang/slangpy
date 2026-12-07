@@ -259,6 +259,11 @@ def resolve_types(self: ITensorMarshall, context: BindContext, bound_type: Slang
     if as_vector is not None:
         return [as_vector]
 
+    # Tensor of scalars can load cooperative vectors of known size
+    as_coopvec = spyvec.scalar_to_sized_coopvec(self_element_type, bound_type)
+    if as_coopvec is not None:
+        return [as_coopvec]
+
     # Tensor of scalars can load arrays of vectors of known size
     # e.g. float tensor -> float2[4] parameter, including generic vector<T,N>[M]
     if (
