@@ -76,6 +76,37 @@ def test_buffer_add_f16x2(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_buffer_add_f16x2_exact(device_type: spy.DeviceType):
+    if device_type in [
+        spy.DeviceType.vulkan,
+        spy.DeviceType.metal,
+        spy.DeviceType.cuda,
+    ]:
+        pytest.skip("_NvInterlockedAddFp16x2 not supported")
+
+    device = helpers.get_device(device_type)
+
+    # Every partial sum of these values is exactly representable in float16,
+    # so the result is independent of the order and any lost add is detected.
+    data = np.tile(np.array([0.25, 0.5], dtype=np.float16), (ELEMENT_COUNT, 1))
+
+    ctx = helpers.dispatch_compute(
+        device=device,
+        path="test_atomics.slang",
+        entry_point="test_buffer_add_f16x2",
+        thread_count=[ELEMENT_COUNT, 1, 1],
+        buffers={
+            "data": {"data": data},
+            "result": {"data": np.zeros(shape=(4,), dtype=np.float16)},
+        },
+    )
+
+    expected = np.array([256, 512, -256, -512], dtype=np.float16)
+    result = ctx.buffers["result"].to_numpy().view(np.float16).flatten()
+    assert np.array_equal(result, expected)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_buffer_add_f32(device_type: spy.DeviceType):
     if device_type in [spy.DeviceType.metal, spy.DeviceType.cuda]:
         pytest.skip("InterlockedAddF32 not supported")
