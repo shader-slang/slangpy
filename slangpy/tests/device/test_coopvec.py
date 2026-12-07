@@ -188,10 +188,11 @@ void compute_main(uint3 tid: SV_DispatchThreadID)
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_mat_mul_shader(device_type: spy.DeviceType):
+    if device_type == spy.DeviceType.cuda:
+        pytest.skip(
+            "CUDA supports cooperative vectors only in OptiX pipelines, not in compute kernels"
+        )
     device = get_coop_vec_device(device_type)
-    # DXC 1.10 removed the preview linear algebra API that Slang uses below Shader Model 6.10.
-    if device_type == spy.DeviceType.d3d12 and not device.has_feature(spy.Feature.sm_6_10):
-        pytest.skip("Cooperative vector shaders on D3D12 require Shader Model 6.10")
 
     module = device.load_module_from_source("test_coop_vec_mat_mul", COOP_VEC_MAT_MUL_SOURCE)
     program = device.link_program([module], [module.entry_point("compute_main")])
