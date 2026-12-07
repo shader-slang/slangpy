@@ -70,7 +70,9 @@ def test_buffer_add_f16x2(device_type: spy.DeviceType):
 
     expected = [*np.sum(data, axis=0), *np.sum(-data, axis=0)]
     result = ctx.buffers["result"].to_numpy().view(np.float16).flatten()
-    assert np.allclose(result, expected, atol=4)
+    # Every atomic add rounds to float16 (0.5 spacing near 512) in a nondeterministic order,
+    # so the accumulated error regularly exceeds 4 (up to ~5.5 in simulated orderings).
+    assert np.allclose(result, expected, atol=8)
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
