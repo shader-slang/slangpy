@@ -40,7 +40,7 @@ def test_create_device(device_type: spy.DeviceType):
 def test_create_device_with_cuda_interop(
     device_type: spy.DeviceType, use_adapter_luid: bool
 ) -> None:
-    """The CUDA device is created while creating the graphics device, with and without a known adapter."""
+    """The CUDA device is created on the graphics device's adapter, with and without a known adapter."""
     if device_type == spy.DeviceType.cuda:
         pytest.skip("CUDA interop applies to graphics devices")
     if device_type == spy.DeviceType.metal:
