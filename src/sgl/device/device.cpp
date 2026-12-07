@@ -315,18 +315,6 @@ void Device::init()
 
     m_debug_logger = std::make_unique<DebugLogger>(m_desc.rhi_validation_log_level, m_desc.debug_layers_log_level);
 
-    // Without existing CUDA handles, the CUDA device is created on the graphics device's adapter. Initializing CUDA
-    // takes a while, so do it for the expected adapter in parallel to creating the graphics device.
-    std::optional<thread::BackgroundThread<ref<cuda::Device>>> cuda_device_thread;
-    if (m_desc.enable_cuda_interop && !m_cuda_device) {
-        cuda_device_thread.emplace(
-            [adapter_luid = m_desc.adapter_luid]()
-            {
-                return cuda::Device::create_for_adapter(adapter_luid);
-            }
-        );
-    }
-
     rhi::DeviceDesc rhi_desc{
         .next = &d3d12_extended_desc,
         .deviceType = static_cast<rhi::DeviceType>(m_desc.type),
@@ -462,18 +450,10 @@ void Device::init()
     // Finalize CUDA interop.
     if (m_desc.enable_cuda_interop) {
 
-        // If didn't create CUDA device from existing handles, use the one created in parallel to the graphics
-        // device if it is on the chosen adapter, or create it now.
-        if (!m_cuda_device) {
-            ref<cuda::Device> cuda_device;
-            if (cuda_device_thread)
-                cuda_device = std::move(cuda_device_thread->get());
-            CUdevice selected_device = cuda::Device::select_device(this);
-            if (cuda_device && cuda_device->device() == selected_device)
-                m_cuda_device = std::move(cuda_device);
-            else
-                m_cuda_device = make_ref<cuda::Device>(selected_device);
-        }
+        // If didn't create CUDA device from existing handles, create it now on the chosen adapter.
+        // Do not create it in parallel to the graphics device, this can deadlock.
+        if (!m_cuda_device)
+            m_cuda_device = make_ref<cuda::Device>(cuda::Device::select_device(this));
 
         // Create the semaphore for interop
         {
