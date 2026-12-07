@@ -118,9 +118,7 @@ def test_coopvec_mlp_raw(
     biases = [(rng.standard_normal(width) * 0.1).astype(np.float16) for _ in range(LAYER_COUNT)]
 
     # Convert weights to the target layout and pack all layers into one buffer.
-    matrix_size = device.get_coop_vec_matrix_size(
-        width, width, matrix_layout, spy.DataType.float16
-    )
+    matrix_size = device.get_coop_vec_matrix_size(width, width, matrix_layout, spy.DataType.float16)
     layer_stride = (matrix_size + MATRIX_ALIGNMENT - 1) // MATRIX_ALIGNMENT * MATRIX_ALIGNMENT
     packed_weights = np.zeros(layer_stride * LAYER_COUNT, dtype=np.uint8)
     for layer, w in enumerate(weights):
