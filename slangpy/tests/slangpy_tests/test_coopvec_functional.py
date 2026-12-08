@@ -250,6 +250,16 @@ def test_generic_element_type(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_trailing_dim_mismatch(device_type: spy.DeviceType):
+    module = get_module(device_type)
+
+    # The innermost dimension (2) does not match the CoopVec lane count (4).
+    x = np.random.rand(16, 2).astype(np.float16)
+    with pytest.raises(ValueError, match="does not match expected shape"):
+        module.sum(spy.Tensor.from_numpy(module.device, x))
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_element_type_mismatch(device_type: spy.DeviceType):
     module = get_module(device_type)
 

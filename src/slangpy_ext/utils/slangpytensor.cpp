@@ -473,6 +473,20 @@ void TensorMarshall::write_native_tensor_fields(
     SGL_UNUSED(read_back);
 
     const Shape& shape = tensor->shape();
+    // Reject tensors whose trailing dimensions do not match the bound vector type (e.g. a
+    // (16,2) tensor of float bound to float4 or CoopVec<float,4>), which would otherwise read
+    // and write past the end of each row. Only the vector dimensions not already covered by
+    // the tensor's element type (e.g. a tensor of float2 bound to float2) map to tensor
+    // dimensions.
+    if (binding->vector_type() && m_slang_element_type) {
+        const Shape& vector_shape = binding->vector_type()->shape();
+        size_t element_dims = m_slang_element_type->num_dims();
+        if (vector_shape.valid() && vector_shape.size() > element_dims) {
+            std::vector<int> outer = vector_shape.as_vector();
+            outer.resize(outer.size() - element_dims);
+            validate_tensor_shape(shape, Shape(outer));
+        }
+    }
     Shape strides
         = apply_broadcast_stride_zeroing(tensor->strides(), shape, binding->transform(), context->call_shape());
 
