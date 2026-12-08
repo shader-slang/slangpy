@@ -1285,6 +1285,12 @@ void Device::sync_to_cuda(void* cuda_stream)
         // Increment fence signal.
         uint64_t signal_value = m_global_fence->update_signaled_value();
 
+        // Wait for the previous fence value on the CUDA stream, so that the fence values
+        // signaled by the graphics queue and by CUDA stay in order.
+        // The wait ends at once if sync_to_device() already waited for this value.
+        if (signal_value > 1)
+            m_cuda_semaphore->wait(signal_value - 1, CUstream(cuda_stream));
+
         // Signal it from CUDA.
         m_cuda_semaphore->signal(signal_value, CUstream(cuda_stream));
 

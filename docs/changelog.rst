@@ -9,6 +9,11 @@ SlangPy uses a `semantic versioning <http://semver.org>`__ policy for its API.
 
 Unreleased
 ----------
+- Work around a Vulkan device loss on NVIDIA Tegra (observed on Jetson Orin with JetPack 36.4.7)
+  when CUDA interop is enabled. ``Device.sync_to_cuda`` made CUDA signal the shared fence right
+  after the graphics queue had signaled it, which lost the Vulkan device and made destroying the
+  CUDA external semaphore hang forever in ``Device.close``. ``sync_to_cuda`` now makes the CUDA
+  stream wait for the previous fence value before it signals the next one.
 - Add ``CaptureLoggerOutput``, a logger output that records messages in memory
   without calling into Python. A Python ``LoggerOutput`` deadlocks when worker
   threads log while a native call holds the GIL; this output does not.
