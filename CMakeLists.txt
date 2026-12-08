@@ -191,14 +191,6 @@ set(SGL_SHADER_OUTPUT_DIRECTORY ${SGL_OUTPUT_DIRECTORY}/shaders)
 # set(SGL_PLUGIN_OUTPUT_DIRECTORY ${SGL_OUTPUT_DIRECTORY}/plugins)
 
 # -----------------------------------------------------------------------------
-# Version
-# -----------------------------------------------------------------------------
-
-# Embed git information.
-include(git_version)
-git_version_setup()
-
-# -----------------------------------------------------------------------------
 # Macros
 # -----------------------------------------------------------------------------
 

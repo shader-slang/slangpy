@@ -406,7 +406,6 @@ target_link_libraries(sgl
     PRIVATE
         nanothread
         bc7enc
-        git_version
         tevclient
         lmdb
         $<$<BOOL:${SGL_HAS_GLFW}>:glfw>
@@ -428,6 +427,10 @@ target_link_libraries(sgl
         # macOS system libraries.
         $<$<PLATFORM_ID:Darwin>:sgl_macos_deps>
 )
+
+# Embed git information.
+include(git_version)
+sgl_add_git_version_header(sgl HEADER git_version.h SOURCES sgl.cpp)
 
 set_target_properties(sgl PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${SGL_RUNTIME_OUTPUT_DIRECTORY}
