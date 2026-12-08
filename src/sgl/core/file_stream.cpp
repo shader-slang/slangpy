@@ -139,7 +139,19 @@ size_t FileStream::tell() const
 
 size_t FileStream::size() const
 {
-    return std::filesystem::file_size(m_path);
+    // Query the open file instead of the path, which may refer to another file by now (replaced or deleted), and
+    // include written data that is not flushed yet.
+    if (!m_stream->is_open())
+        return std::filesystem::file_size(m_path);
+    const std::ios::pos_type pos = m_stream->tellg();
+    m_stream->seekg(0, std::ios::end);
+    const std::ios::pos_type end = m_stream->tellg();
+    m_stream->seekg(pos);
+    if (pos == std::ios::pos_type(-1) || end == std::ios::pos_type(-1) || !m_stream->good()) {
+        m_stream->clear();
+        SGL_THROW("{}: I/O error while attempting to determine size of file", m_path);
+    }
+    return static_cast<size_t>(end);
 }
 
 void FileStream::flush()

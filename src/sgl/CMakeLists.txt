@@ -21,6 +21,8 @@ target_sources(sgl PRIVATE
     core/bc_types.h
     core/bitmap.cpp
     core/bitmap.h
+    core/blocking_wait.cpp
+    core/blocking_wait.h
     core/crypto.cpp
     core/crypto.h
     core/data_struct.cpp
@@ -28,6 +30,9 @@ target_sources(sgl PRIVATE
     core/data_type.h
     core/dds_file.cpp
     core/dds_file.h
+    core/deferred.h
+    core/downsample.cpp
+    core/downsample.h
     core/enum.h
     core/error.cpp
     core/error.h
@@ -37,6 +42,8 @@ target_sources(sgl PRIVATE
     core/file_system_watcher.h
     core/format.h
     core/fwd.h
+    core/glfw.cpp
+    core/glfw.h
     core/hash.h
     core/input.cpp
     core/input.h
@@ -399,7 +406,6 @@ target_link_libraries(sgl
     PRIVATE
         nanothread
         bc7enc
-        git_version
         tevclient
         lmdb
         $<$<BOOL:${SGL_HAS_GLFW}>:glfw>
@@ -421,6 +427,10 @@ target_link_libraries(sgl
         # macOS system libraries.
         $<$<PLATFORM_ID:Darwin>:sgl_macos_deps>
 )
+
+# Embed git information.
+include(git_version)
+sgl_add_git_version_header(sgl HEADER git_version.h SOURCES sgl.cpp)
 
 set_target_properties(sgl PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${SGL_RUNTIME_OUTPUT_DIRECTORY}

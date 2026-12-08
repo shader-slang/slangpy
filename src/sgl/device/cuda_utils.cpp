@@ -256,7 +256,7 @@ inline int get_device_attribute(CUdevice device, CUdevice_attribute attribute)
     return value;
 }
 
-Device::Device(const sgl::Device* device)
+CUdevice Device::select_device(const sgl::Device* device)
 {
     SGL_CHECK_NOT_NULL(device);
     SGL_CHECK(rhiCudaDriverApiInit(), "Failed to load CUDA driver API.");
@@ -287,15 +287,9 @@ Device::Device(const sgl::Device* device)
     if (selected_device < 0)
         SGL_THROW("No compatible CUDA device found.");
 
-    SGL_CU_CHECK(cuDeviceGet(&m_device, selected_device));
-    m_primary_context.emplace(m_device);
-    m_context = m_primary_context->context();
-
-    char name[256];
-    SGL_CU_CHECK(cuDeviceGetName(name, sizeof(name), m_device));
-    int major = get_device_attribute(m_device, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR);
-    int minor = get_device_attribute(m_device, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR);
-    log_debug("Created CUDA context on device \"{}\" (architecture {}.{}).", name, major, minor);
+    CUdevice cu_device;
+    SGL_CU_CHECK(cuDeviceGet(&cu_device, selected_device));
+    return cu_device;
 }
 
 Device::Device(CUcontext context)

@@ -70,7 +70,40 @@ def test_buffer_add_f16x2(device_type: spy.DeviceType):
 
     expected = [*np.sum(data, axis=0), *np.sum(-data, axis=0)]
     result = ctx.buffers["result"].to_numpy().view(np.float16).flatten()
-    assert np.allclose(result, expected, atol=4)
+    # Every atomic add rounds to float16 (0.5 spacing near 512) in a nondeterministic order,
+    # so the accumulated error regularly exceeds 4 (up to ~5.5 in simulated orderings).
+    assert np.allclose(result, expected, atol=8)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_buffer_add_f16x2_exact(device_type: spy.DeviceType):
+    if device_type in [
+        spy.DeviceType.vulkan,
+        spy.DeviceType.metal,
+        spy.DeviceType.cuda,
+    ]:
+        pytest.skip("_NvInterlockedAddFp16x2 not supported")
+
+    device = helpers.get_device(device_type)
+
+    # Every partial sum of these values is exactly representable in float16,
+    # so the result is independent of the order and any lost add is detected.
+    data = np.tile(np.array([0.25, 0.5], dtype=np.float16), (ELEMENT_COUNT, 1))
+
+    ctx = helpers.dispatch_compute(
+        device=device,
+        path="test_atomics.slang",
+        entry_point="test_buffer_add_f16x2",
+        thread_count=[ELEMENT_COUNT, 1, 1],
+        buffers={
+            "data": {"data": data},
+            "result": {"data": np.zeros(shape=(4,), dtype=np.float16)},
+        },
+    )
+
+    expected = np.array([256, 512, -256, -512], dtype=np.float16)
+    result = ctx.buffers["result"].to_numpy().view(np.float16).flatten()
+    assert np.array_equal(result, expected)
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
@@ -168,6 +201,8 @@ def test_texture_add_f32(device_type: spy.DeviceType, dimension: int):
         spy.TextureType.texture_3d,
     ]
 
+    # The shader accumulates into the texture, so it must start out zeroed.
+    # Texture memory is not zero-initialized when created without initial data.
     texture = device.create_texture(
         format=spy.Format.r32_float,
         type=types[dimension - 1],
@@ -175,6 +210,7 @@ def test_texture_add_f32(device_type: spy.DeviceType, dimension: int):
         height=2 if dimension > 1 else 1,
         depth=2 if dimension > 2 else 1,
         usage=spy.TextureUsage.unordered_access,
+        data=np.zeros([2] * dimension, dtype=np.float32),
     )
 
     ctx = helpers.dispatch_compute(

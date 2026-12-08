@@ -101,6 +101,26 @@ def test_matrix_convert_matrix_host(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_matrix_convert_matrix_host_1d(device_type: spy.DeviceType):
+    device = get_coop_vec_device(device_type)
+
+    # A 1D dst array takes its shape from the 2D src array, including the row/column stride.
+    src = np.array([[1, 2, 3, 4], [5, 6, 7, 8]], dtype=np.float32)
+    dst = np.zeros(src.size, dtype=np.float32)
+
+    device.convert_coop_vec_matrix(
+        dst, src, spy.CoopVecMatrixLayout.column_major, spy.CoopVecMatrixLayout.row_major
+    )
+    assert np.allclose(dst, src.T.flatten())
+
+    back = np.zeros_like(src)
+    device.convert_coop_vec_matrix(
+        back, dst, spy.CoopVecMatrixLayout.row_major, spy.CoopVecMatrixLayout.column_major
+    )
+    assert np.allclose(back, src)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_matrix_convert_huge_matrix_host(device_type: spy.DeviceType):
     device = get_coop_vec_device(device_type)
 
@@ -156,6 +176,63 @@ def test_matrix_convert_matrix_device(device_type: spy.DeviceType):
         data_t.shape
     )  # probably shouldn't have to do this but conversion doesn't change shape
     assert np.allclose(data_t, result)
+
+
+COOP_VEC_MAT_MUL_SOURCE = r"""
+ByteAddressBuffer matrix;
+StructuredBuffer<half> input;
+RWStructuredBuffer<float> result;
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void compute_main(uint3 tid: SV_DispatchThreadID)
+{
+    CoopVec<half, 4> x;
+    for (int i = 0; i < 4; ++i)
+        x[i] = input[i];
+    let y = coopVecMatMul<half, 4, 4>(
+        x,
+        CoopVecComponentType::Float16,
+        matrix,
+        0,
+        CoopVecComponentType::Float16,
+        CoopVecMatrixLayout::RowMajor,
+        false,
+        4 * sizeof(half)
+    );
+    for (int i = 0; i < 4; ++i)
+        result[i] = float(y[i]);
+}
+"""
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_mat_mul_shader(device_type: spy.DeviceType):
+    if device_type == spy.DeviceType.cuda:
+        pytest.skip(
+            "CUDA supports cooperative vectors only in OptiX pipelines, not in compute kernels"
+        )
+    device = get_coop_vec_device(device_type)
+
+    module = device.load_module_from_source("test_coop_vec_mat_mul", COOP_VEC_MAT_MUL_SOURCE)
+    program = device.link_program([module], [module.entry_point("compute_main")])
+    kernel = device.create_compute_kernel(program)
+
+    matrix = np.arange(16, dtype=np.float16).reshape(4, 4)
+    input = np.array([1, 2, 3, 4], dtype=np.float16)
+    matrix_buf = device.create_buffer(data=matrix, usage=spy.BufferUsage.shader_resource)
+    input_buf = device.create_buffer(data=input, usage=spy.BufferUsage.shader_resource)
+    result_buf = device.create_buffer(
+        element_count=4, struct_size=4, usage=spy.BufferUsage.unordered_access
+    )
+
+    kernel.dispatch(
+        [1, 1, 1], vars={"matrix": matrix_buf, "input": input_buf, "result": result_buf}
+    )
+
+    result = result_buf.to_numpy().view(np.float32)
+    expected = matrix.astype(np.float32) @ input.astype(np.float32)
+    assert np.allclose(result, expected)
 
 
 if __name__ == "__main__":

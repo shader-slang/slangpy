@@ -13,6 +13,7 @@
 #include "sgl/device/hot_reload.h"
 #include "sgl/device/cache_writer.h"
 
+#include "sgl/core/blocking_wait.h"
 #include "sgl/core/type_utils.h"
 #include "sgl/core/platform.h"
 #include "sgl/core/string.h"
@@ -24,9 +25,13 @@
 
 #include <memory>
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <random>
 #include <regex>
 #include <set>
+#include <thread>
 #include <vector>
 
 namespace sgl {
@@ -219,6 +224,188 @@ private:
 };
 
 // ----------------------------------------------------------------------------
+// SlangModulePrefetcher
+// ----------------------------------------------------------------------------
+
+/// Loads slang modules on a background thread for the device's default slang session (see Device::prefetch_module).
+///
+/// The worker is started by the first request and waits for further requests until prefetching ends. While
+/// prefetching is possible, the worker is the only user of the Slang session and the device's Slang global session:
+/// every function that reaches them calls SlangSession::_finish_prefetch() first. Nothing the worker calls may call
+/// _finish_prefetch() itself, as the worker would then wait for itself.
+class SlangModulePrefetcher {
+public:
+    explicit SlangModulePrefetcher(SlangSession& session)
+        : m_session(session)
+    {
+    }
+
+    ~SlangModulePrefetcher()
+    {
+        // The session ends prefetching before releasing the prefetcher. This is a safeguard.
+        finish(/* discard= */ true);
+    }
+
+    SlangModulePrefetcher(const SlangModulePrefetcher&) = delete;
+    SlangModulePrefetcher& operator=(const SlangModulePrefetcher&) = delete;
+
+    /// Queue a module to load. Ignored with a warning once prefetching has ended.
+    void enqueue(SlangModuleDesc desc)
+    {
+        std::unique_lock lock(m_mutex);
+
+        if (!m_open) {
+            bool warn = !m_warned_late;
+            m_warned_late = true;
+            lock.unlock();
+            if (warn) {
+                log_warn(
+                    "Ignoring prefetch of slang module \"{}\": modules can only be prefetched before the device's "
+                    "default session is first used (loading a module, linking a program, accessing the Slang "
+                    "session, or creating another slang session).",
+                    desc.module_name
+                );
+            }
+            return;
+        }
+
+        m_queue.push_back(std::move(desc));
+        if (!m_thread.joinable())
+            m_thread = std::thread(&SlangModulePrefetcher::worker, this);
+        m_cv.notify_one();
+    }
+
+    /// True while prefetch requests are accepted.
+    bool is_open() const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_open;
+    }
+
+    /// True once prefetching has ended and the worker has finished.
+    bool has_ended() const { return m_ended.load(std::memory_order_acquire); }
+
+    /// End prefetching and wait for the worker to finish. With `discard`, queued requests are dropped.
+    /// Cheap once prefetching has ended.
+    void finish(bool discard)
+    {
+        if (has_ended())
+            return;
+
+        if (discard) {
+            std::lock_guard lock(m_mutex);
+            m_open = false;
+            m_queue.clear();
+        }
+
+        // The worker needs the GIL now and then (reference counting of Python-owned objects, logging through Python
+        // logger outputs), so do not hold it while waiting. If several threads get here, call_once lets one of them
+        // end prefetching and blocks the others until it is done, also without holding the GIL.
+        run_blocking_wait(
+            [this]()
+            {
+                std::call_once(
+                    m_end_once,
+                    [this]()
+                    {
+                        finish_once();
+                    }
+                );
+            }
+        );
+    }
+
+private:
+    void worker()
+    {
+        // Every program links the NVAPI module, so load it ahead as well. On failure, the first program link loads
+        // it again and reports the error.
+        try {
+            m_session.load_nvapi_module();
+        } catch (const std::exception& e) {
+            log_debug("Prefetching the NVAPI module failed: {}", e.what());
+        } catch (...) {
+            log_debug("Prefetching the NVAPI module failed with an unknown exception");
+        }
+
+        while (true) {
+            SlangModuleDesc desc;
+            {
+                // Wait for a request. Once prefetching has ended, finish the remaining requests (none if discarded).
+                std::unique_lock lock(m_mutex);
+                m_cv.wait(
+                    lock,
+                    [this]()
+                    {
+                        return !m_open || !m_queue.empty();
+                    }
+                );
+                if (m_queue.empty())
+                    return;
+                desc = std::move(m_queue.front());
+                m_queue.erase(m_queue.begin());
+            }
+
+            // Errors are reported by the later load, which repeats the work. The sgl module is released right away:
+            // its Slang module stays loaded in the session, so loading it again is cheap.
+            std::string module_name = desc.module_name;
+            try {
+                Timer timer;
+                m_session.load_cached_module(std::move(desc));
+                log_debug(
+                    "Prefetched slang module \"{}\" in {}",
+                    module_name,
+                    string::format_duration(timer.elapsed_s())
+                );
+            } catch (const std::exception& e) {
+                log_debug("Prefetching slang module \"{}\" failed: {}", module_name, e.what());
+            } catch (...) {
+                log_debug("Prefetching slang module \"{}\" failed with an unknown exception", module_name);
+            }
+        }
+    }
+
+    void finish_once()
+    {
+        std::thread worker;
+        {
+            std::lock_guard lock(m_mutex);
+            m_open = false;
+            worker = std::move(m_thread);
+        }
+        m_cv.notify_one();
+        const bool worker_ran = worker.joinable();
+        if (worker_ran)
+            worker.join();
+
+        m_ended.store(true, std::memory_order_release);
+
+        // Hot reload is not thread-safe, so the worker did not report the modules it loaded. Do that now.
+        Device* device = m_session.device();
+        if (worker_ran && device->_hot_reload())
+            device->_hot_reload()->_on_session_modules_changed(&m_session);
+    }
+
+    SlangSession& m_session;
+
+    /// False while prefetching is possible or the worker may still run. Fast path of finish().
+    std::atomic<bool> m_ended{false};
+    /// Ending prefetching happens once, even if several threads use the session for the first time.
+    std::once_flag m_end_once;
+
+    /// Protects the members below, which are shared with the worker.
+    mutable std::mutex m_mutex;
+    /// Signals the worker about new requests and the end of prefetching.
+    std::condition_variable m_cv;
+    std::vector<SlangModuleDesc> m_queue;
+    std::thread m_thread;
+    /// Accepting prefetch requests. The worker exits once this is false and the queue is empty.
+    bool m_open{true};
+    /// Warn only once about prefetch requests that arrive too late.
+    bool m_warned_late{false};
+};
+
+// ----------------------------------------------------------------------------
 // SlangSession
 // ----------------------------------------------------------------------------
 
@@ -247,9 +434,72 @@ void SlangSession::init()
 {
     recreate_session();
 
+    // Do not publish a session until all initialization has succeeded.
+    if (m_device->_hot_reload())
+        m_device->_hot_reload()->_register_slang_session(this);
+}
+
+void SlangSession::prefetch_module(std::string_view module_name)
+{
+    enqueue_prefetch(SlangModuleDesc{.module_name = std::string{module_name}});
+}
+
+void SlangSession::prefetch_module_from_source(
+    std::string_view module_name,
+    std::string_view source,
+    std::optional<std::filesystem::path> path
+)
+{
+    enqueue_prefetch(
+        SlangModuleDesc{
+            .module_name = std::string{module_name},
+            .source = std::string{source},
+            .path = std::move(path),
+        }
+    );
+}
+
+bool SlangSession::is_prefetching() const
+{
+    return m_prefetcher && m_prefetcher->is_open();
+}
+
+void SlangSession::_finish_prefetch() const
+{
+    if (m_prefetcher)
+        m_prefetcher->finish(/* discard= */ false);
+}
+
+void SlangSession::_stop_prefetch()
+{
+    if (m_prefetcher)
+        m_prefetcher->finish(/* discard= */ true);
+}
+
+void SlangSession::enable_prefetch()
+{
+    SGL_ASSERT(!m_prefetcher);
+    m_prefetcher = std::make_unique<SlangModulePrefetcher>(*this);
+}
+
+void SlangSession::enqueue_prefetch(SlangModuleDesc desc)
+{
+    if (!m_prefetcher) {
+        log_warn(
+            "Ignoring prefetch of slang module \"{}\": only the device's default session supports prefetching.",
+            desc.module_name
+        );
+        return;
+    }
+    m_prefetcher->enqueue(std::move(desc));
+}
+
+void SlangSession::load_nvapi_module()
+{
     // Load the NVAPI declarations when available. Slang emits NVAPI calls without
-    // including these declarations itself, so the module is linked to programs below.
-    if (m_data->enable_nvapi) {
+    // including these declarations itself, so the module is linked to programs.
+    // Loaded on first use, as most sessions never link a program that needs it.
+    if (m_data->enable_nvapi && !m_nvapi_module) {
         m_nvapi_module = create_module(
             SlangModuleDesc{
                 .module_name = "sgl/device/nvapi.slang",
@@ -257,14 +507,13 @@ void SlangSession::init()
         );
         m_nvapi_module->break_strong_reference_to_session();
     }
-
-    // Do not publish a session until all initialization has succeeded.
-    if (m_device->_hot_reload())
-        m_device->_hot_reload()->_register_slang_session(this);
 }
 
 SlangSession::~SlangSession()
 {
+    // The device stops prefetching when it is closed, before releasing the session. This is a safeguard.
+    _stop_prefetch();
+
     // Ensure nvapi module gets released before destructor completes, to
     // avoid issues with list of registered modules getting corrupted
     // due to member variable destructor ordering.
@@ -275,9 +524,16 @@ SlangSession::~SlangSession()
         m_device->_hot_reload()->_unregister_slang_session(this);
 }
 
+slang::ISession* SlangSession::get_slang_session() const
+{
+    _finish_prefetch();
+    return m_data->slang_session;
+}
+
 void SlangSession::recreate_session()
 {
     SGL_CHECK_NOT_NULL(m_device);
+    _finish_prefetch();
 
     SlangSessionBuild build;
 
@@ -370,6 +626,15 @@ void SlangSession::create_session(SlangSessionBuild& build)
             session_options.add(slang::CompilerOptionName::DownstreamArgs, downstream_compiler, arg);
         for (const auto& arg : options.downstream_args)
             session_options.add(slang::CompilerOptionName::DownstreamArgs, downstream_compiler, arg);
+    }
+
+    // Set downstream argument for DXC include path (contains dx/linalg.h).
+    // Slang emits `#include "dx/linalg.h"` for Shader Model 6.10 cooperative vectors and matrices, which DXC does not
+    // resolve to its built-in copy of the header.
+    // TODO: Remove once Slang emits `#include <dx/linalg.h>`: https://github.com/shader-slang/slang/issues/14894
+    if (device_type == DeviceType::d3d12) {
+        auto dxc_include_path = platform::runtime_directory() / "shaders" / "dxc";
+        session_options.add(slang::CompilerOptionName::DownstreamArgs, "dxc", "-I" + dxc_include_path.string());
     }
 
     // Set downstream argument for optix include path.
@@ -562,11 +827,28 @@ ref<SlangModule> SlangSession::create_module(SlangModuleDesc desc)
     return module;
 }
 
+ref<SlangModule> SlangSession::load_cached_module(SlangModuleDesc desc)
+{
+    // Slang already returns its existing module for a name loaded before (and rejects different source),
+    // so a second wrapper would only add overhead: registration, hot reload bookkeeping and its own layout.
+    if (auto it = m_loaded_modules.find(desc.module_name); it != m_loaded_modules.end()) {
+        const SlangModuleDesc& existing = it->second->desc();
+        if (existing.source == desc.source && existing.path == desc.path)
+            return ref(it->second);
+    }
+
+    std::string module_name = desc.module_name;
+    ref<SlangModule> module = create_module(std::move(desc));
+    m_loaded_modules.insert_or_assign(std::move(module_name), module.get());
+    return module;
+}
+
 ref<SlangModule> SlangSession::load_module(std::string_view module_name)
 {
+    _finish_prefetch();
     SlangModuleDesc desc;
     desc.module_name = module_name;
-    return create_module(std::move(desc));
+    return load_cached_module(std::move(desc));
 }
 
 ref<SlangModule> SlangSession::load_module_from_source(
@@ -575,11 +857,12 @@ ref<SlangModule> SlangSession::load_module_from_source(
     std::optional<std::filesystem::path> path
 )
 {
+    _finish_prefetch();
     SlangModuleDesc desc;
     desc.module_name = module_name;
     desc.source = source;
-    desc.path = path;
-    return create_module(std::move(desc));
+    desc.path = std::move(path);
+    return load_cached_module(std::move(desc));
 }
 
 ref<SlangModule> SlangSession::compose_modules(
@@ -588,6 +871,7 @@ ref<SlangModule> SlangSession::compose_modules(
     std::span<const TypeConformance> type_conformances
 )
 {
+    _finish_prefetch();
     // Validate all modules belong to this session
     for (const auto& module : modules) {
         SGL_CHECK(module != nullptr, "Modules must not be null.");
@@ -607,6 +891,7 @@ ref<ShaderProgram> SlangSession::link_program(
     std::optional<SlangLinkOptions> link_options
 )
 {
+    _finish_prefetch();
     for (const auto& module : modules) {
         SGL_CHECK(module != nullptr, "Modules must not be null.");
         SGL_CHECK(module->session() == this, "Module \"{}\" belongs to a different session.", module->name());
@@ -621,6 +906,7 @@ ref<ShaderProgram> SlangSession::link_program(
     }
 
     // Link NVAPI module if available.
+    load_nvapi_module();
     if (m_nvapi_module)
         modules.push_back(m_nvapi_module);
 
@@ -665,10 +951,13 @@ ref<ShaderProgram> SlangSession::load_program(
 {
     ref<SlangModule> module = load_module(module_name);
     std::vector<ref<SlangModule>> modules{module};
-    // TODO improve the way we generate unique names for additional sources
-    static uint32_t id = 0;
+    // Keep source module identities stable across processes and independent of load order,
+    // so Slang's entry point hashes can be used by the persistent shader cache.
     if (additional_source)
-        modules.push_back(load_module_from_source(fmt::format("additional_source_{}", id++), *additional_source));
+        modules.push_back(load_module_from_source(
+            fmt::format("{}_additional_source_{}", module->name(), SHA1(*additional_source).hex_digest()),
+            *additional_source
+        ));
     std::vector<ref<SlangEntryPoint>> entry_points;
     for (const auto& entry_point_name : entry_point_names)
         entry_points.push_back(module->entry_point(entry_point_name));
@@ -717,6 +1006,16 @@ void SlangSession::_unregister_module(SlangModule* module)
     auto existing = std::find(m_registered_modules.begin(), m_registered_modules.end(), module);
     SGL_ASSERT(existing != m_registered_modules.end());
     m_registered_modules.erase(existing);
+
+    _forget_loaded_module(module);
+}
+
+void SlangSession::_forget_loaded_module(SlangModule* module)
+{
+    // Only drop the cache entry if it refers to this module and not a newer one loaded under the same name.
+    if (auto it = m_loaded_modules.find(module->desc().module_name);
+        it != m_loaded_modules.end() && it->second == module)
+        m_loaded_modules.erase(it);
 }
 
 std::string SlangSession::to_string() const
@@ -735,7 +1034,9 @@ void SlangSession::update_module_cache_and_dependencies()
 {
     // Notify hot reload system of potentially changed modules,
     // thus potentially changed dependencies.
-    if (m_device->_hot_reload())
+    // The prefetch worker does not report modules, as hot reload is not thread-safe (see
+    // SlangModulePrefetcher::finish_once).
+    if ((!m_prefetcher || m_prefetcher->has_ended()) && m_device->_hot_reload())
         m_device->_hot_reload()->_on_session_modules_changed(this);
 
     // Cache newly loaded modules if enabled.
@@ -895,6 +1196,13 @@ SlangModule::~SlangModule()
     m_session->_unregister_module(this);
 }
 
+void SlangModule::break_strong_reference_to_session()
+{
+    // A module without a strong session reference must not be handed out to other callers of load_module.
+    m_session->_forget_loaded_module(this);
+    m_session.break_strong_reference();
+}
+
 void SlangModule::load(SlangSessionBuild& build_data) const
 {
     // Idempotency guard: skip if already loaded in this build.
@@ -904,7 +1212,7 @@ void SlangModule::load(SlangSessionBuild& build_data) const
     const SlangModuleDesc& desc = m_desc;
     const SlangSessionData* session_data = build_data.session.get();
 
-    auto data = make_ref<SlangModuleData>();
+    auto data = make_ref<SlangModuleData>(m_session->device(), session_data->slang_session);
 
     if (desc.is_composed()) {
         // Composed module: recursively load source modules, then create composite
@@ -917,10 +1225,7 @@ void SlangModule::load(SlangSessionBuild& build_data) const
         std::vector<slang::IComponentType*> components;
         for (const auto& module : desc.source_modules) {
             const SlangModuleData* source_data = build_data.modules[module.get()].get();
-            if (source_data->slang_component_type)
-                components.push_back(source_data->slang_component_type.get());
-            else
-                components.push_back(source_data->slang_module);
+            components.push_back(source_data->component.get());
         }
 
         // Apply type conformances if specified
@@ -983,7 +1288,7 @@ void SlangModule::load(SlangSessionBuild& build_data) const
         SGL_CHECK(composite, "Failed to create composite component type for composed module");
 
         // Store composed module info.
-        data->slang_component_type = std::move(composite);
+        data->component = std::move(composite);
         data->name = desc.module_name;
     } else {
         // Regular module: load from file or source
@@ -1032,6 +1337,7 @@ void SlangModule::load(SlangSessionBuild& build_data) const
 
         // Store initialized module info.
         data->slang_module = slang_module;
+        data->component = slang_module;
         data->name = slang_module->getName();
         data->path = slang_module->getFilePath() ? slang_module->getFilePath() : "";
     }
@@ -1071,16 +1377,10 @@ ref<const ProgramLayout> SlangModule::layout() const
         return m_cached_layout;
 
     slang::ProgramLayout* layout = nullptr;
-    if (m_data->slang_component_type) {
-        // Composed module: use the composite's layout
-        SGL_CATCH_INTERNAL_SLANG_ERROR(layout = m_data->slang_component_type->getLayout());
-    } else {
-        // Regular module: use the slang module's layout
-        SGL_CATCH_INTERNAL_SLANG_ERROR(layout = m_data->slang_module->getLayout());
-    }
+    SGL_CATCH_INTERNAL_SLANG_ERROR(layout = m_data->component->getLayout());
 
     SGL_CHECK(layout, "Slang module \"{}\" has no program layout.", name());
-    m_cached_layout = ProgramLayout::from_slang(ref(const_cast<SlangModule*>(this)), layout);
+    m_cached_layout = detail::from_slang(m_data, layout);
     return m_cached_layout;
 }
 
@@ -1105,9 +1405,11 @@ std::vector<ref<SlangEntryPoint>> SlangModule::entry_points() const
                 m_data->slang_module->getDefinedEntryPoint(i, slang_entry_point.writeRef());
             );
 
-            slang::EntryPointLayout* ep_layout;
-            SGL_CATCH_INTERNAL_SLANG_ERROR(ep_layout = slang_entry_point->getLayout()->getEntryPointByIndex(0););
-            std::string name = ep_layout->getNameOverride() ? ep_layout->getNameOverride() : ep_layout->getName();
+            // Read the name from function reflection: computing the entry point's layout just to list
+            // its name is expensive for large modules.
+            slang::FunctionReflection* function;
+            SGL_CATCH_INTERNAL_SLANG_ERROR(function = slang_entry_point->getFunctionReflection(););
+            std::string name = function->getName();
 
             if (seen_names.insert(name).second)
                 result.push_back(create_entry_point(name));
@@ -1202,14 +1504,12 @@ SlangModule::create_entry_point(std::string_view name, std::span<const TypeConfo
 ref<const DeclReflection> SlangModule::module_decl() const
 {
     SGL_CHECK(!is_composed(), "module_decl() is not supported for composed modules (no single module to reflect)");
-    return detail::from_slang(ref(this), m_data->slang_module->getModuleReflection());
+    return detail::from_slang(m_data, m_data->slang_module->getModuleReflection());
 }
 
 slang::IComponentType* SlangModule::slang_component_type() const
 {
-    if (m_data->slang_component_type)
-        return m_data->slang_component_type.get();
-    return m_data->slang_module;
+    return m_data->component.get();
 }
 
 void SlangModule::_register_entry_point(SlangEntryPoint* entry_point) const
@@ -1273,7 +1573,7 @@ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
     SlangModuleData* module_data = build_data.modules[m_module.get()];
     slang::IModule* slang_module = module_data->slang_module;
 
-    auto data = make_ref<SlangEntryPointData>();
+    auto data = make_ref<SlangEntryPointData>(m_module->session()->device(), build_data.session->slang_session);
 
     if (desc.type_conformances.size() == 0) {
 
@@ -1284,7 +1584,7 @@ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
         );
         if (!slang_entry_point)
             SGL_THROW("Entry point \"{}\" not found", desc.name);
-        data->slang_entry_point = std::move(slang_entry_point);
+        data->component = std::move(slang_entry_point);
 
     } else {
 
@@ -1332,10 +1632,7 @@ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
         // Get layout for type lookups from the type_lookup_module (composed module if available).
         SlangModuleData* lookup_data = build_data.modules[m_desc.type_lookup_module].get();
         slang::ProgramLayout* layout;
-        SGL_CATCH_INTERNAL_SLANG_ERROR(
-            layout = lookup_data->slang_component_type ? lookup_data->slang_component_type->getLayout()
-                                                       : lookup_data->slang_module->getLayout()
-        );
+        SGL_CATCH_INTERNAL_SLANG_ERROR(layout = lookup_data->component->getLayout());
 
         // Create a slang type conformance component for each type conformance entry.
         for (size_t i = 0; i < desc.type_conformances.size(); ++i) {
@@ -1375,7 +1672,7 @@ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
         report_diagnostics(diagnostics);
         SGL_CHECK(new_entry_point, "Failed to create composite component type for new entry point");
 
-        data->slang_entry_point = std::move(new_entry_point);
+        data->component = std::move(new_entry_point);
     }
 
     // If we have specialization arguments, specialize the entry point.
@@ -1383,10 +1680,7 @@ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
         // Get layout for type lookups from the type_lookup_module (composed module if available).
         SlangModuleData* lookup_data = build_data.modules[m_desc.type_lookup_module].get();
         slang::ProgramLayout* layout;
-        SGL_CATCH_INTERNAL_SLANG_ERROR(
-            layout = lookup_data->slang_component_type ? lookup_data->slang_component_type->getLayout()
-                                                       : lookup_data->slang_module->getLayout()
-        );
+        SGL_CATCH_INTERNAL_SLANG_ERROR(layout = lookup_data->component->getLayout());
 
         // Build the slang specialization args from our descriptors.
         std::vector<slang::SpecializationArg> slang_spec_args;
@@ -1415,7 +1709,7 @@ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
         Slang::ComPtr<ISlangBlob> diagnostics;
         SlangResult result;
         SGL_CATCH_INTERNAL_SLANG_ERROR(
-            result = data->slang_entry_point->specialize(
+            result = data->component->specialize(
                 slang_spec_args.data(),
                 narrow_cast<SlangInt>(slang_spec_args.size()),
                 specialized_entry_point.writeRef(),
@@ -1426,14 +1720,18 @@ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
         SGL_CHECK(SLANG_SUCCEEDED(result), "Failed to specialize generic entry point \"{}\"", desc.name);
         SGL_CHECK(specialized_entry_point, "Failed to specialize generic entry point \"{}\"", desc.name);
 
-        data->slang_entry_point = std::move(specialized_entry_point);
+        data->component = std::move(specialized_entry_point);
     }
 
-    // Read name and stage from the entry point.
-    slang::EntryPointLayout* layout;
-    SGL_CATCH_INTERNAL_SLANG_ERROR(layout = data->slang_entry_point->getLayout()->getEntryPointByIndex(0););
-    data->name = layout->getNameOverride() ? layout->getNameOverride() : layout->getName();
-    data->stage = static_cast<ShaderStage>(layout->getStage());
+    // Expose the entry point under its new name, if it was renamed.
+    if (!desc.new_name.empty()) {
+        Slang::ComPtr<slang::IComponentType> renamed_entry_point;
+        SLANG_CALL(data->component->renameEntryPoint(desc.new_name.c_str(), renamed_entry_point.writeRef()));
+        data->component = std::move(renamed_entry_point);
+        data->name = desc.new_name;
+    } else {
+        data->name = desc.name;
+    }
 
     // Output the built entry point.
     build_data.entry_points[this] = data;
@@ -1462,27 +1760,14 @@ SlangSessionBuild SlangEntryPoint::create_build_context() const
 
 ref<SlangEntryPoint> SlangEntryPoint::rename(const std::string& new_name)
 {
-    Slang::ComPtr<slang::IComponentType> renamed_entry_point;
-    SLANG_CALL(m_data->slang_entry_point->renameEntryPoint(new_name.c_str(), renamed_entry_point.writeRef()));
-
-    SlangEntryPointDesc desc = m_desc;
-    desc.name = new_name;
-    auto ep = make_ref<SlangEntryPoint>(m_module, desc);
-
-    auto build_data = create_build_context();
-    ep->init(build_data);
-    ep->store_built_data(build_data);
-
-    return ep;
+    return with_name(new_name);
 }
 
 ref<SlangEntryPoint> SlangEntryPoint::with_name(const std::string& name) const
 {
-    Slang::ComPtr<slang::IComponentType> new_entry_point;
-    SLANG_CALL(m_data->slang_entry_point->renameEntryPoint(name.c_str(), new_entry_point.writeRef()));
-
+    // Keep the declared name for looking up the entry point; init() applies the new name, also on hot reload.
     SlangEntryPointDesc desc = m_desc;
-    desc.name = name;
+    desc.new_name = name;
     auto ep = make_ref<SlangEntryPoint>(m_module, desc);
 
     auto build_data = create_build_context();
@@ -1506,16 +1791,30 @@ ref<SlangEntryPoint> SlangEntryPoint::specialize(std::span<const SpecializationA
     return ep;
 }
 
+ShaderStage SlangEntryPoint::stage() const
+{
+    return static_cast<ShaderStage>(slang_layout()->getStage());
+}
+
 ref<const EntryPointLayout> SlangEntryPoint::layout() const
 {
-    slang::EntryPointLayout* ep_layout;
-    SGL_CATCH_INTERNAL_SLANG_ERROR(ep_layout = m_data->slang_entry_point->getLayout()->getEntryPointByIndex(0););
-    return EntryPointLayout::from_slang(ref(this), ep_layout);
+    return detail::from_slang(m_data, slang_layout());
+}
+
+slang::EntryPointLayout* SlangEntryPoint::slang_layout() const
+{
+    if (!m_data->layout) {
+        slang::ProgramLayout* program_layout;
+        SGL_CATCH_INTERNAL_SLANG_ERROR(program_layout = m_data->component->getLayout(););
+        SGL_CHECK(program_layout, "Entry point \"{}\" has no layout.", m_data->name);
+        m_data->layout = program_layout->getEntryPointByIndex(0);
+    }
+    return m_data->layout;
 }
 
 std::string SlangEntryPoint::to_string() const
 {
-    return fmt::format("SlangEntryPoint(name=\"{}\", stage={})", m_data->name, m_data->stage);
+    return fmt::format("SlangEntryPoint(name=\"{}\", stage={})", m_data->name, stage());
 }
 
 ShaderProgram::ShaderProgram(ref<Device> device, ref<SlangSession> session, const ShaderProgramDesc& desc)
@@ -1554,15 +1853,12 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
         for (const auto& module : desc.modules) {
             // For composed modules, add the composite; for regular modules, add the slang_module
             const SlangModuleData* module_data = build_data.modules[module.get()];
-            if (module_data->slang_component_type)
-                add_component(module_data->slang_component_type.get());
-            else
-                add_component(module_data->slang_module);
+            add_component(module_data->component.get());
         }
 
         for (const auto& entry_point : desc.entry_points) {
             const SlangEntryPointData* entry_point_data = build_data.entry_points[entry_point.get()];
-            component_types.push_back(entry_point_data->slang_entry_point);
+            component_types.push_back(entry_point_data->component);
         }
 
         Slang::ComPtr<ISlangBlob> diagnostics;
@@ -1650,10 +1946,9 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
     // Report link time.
     log_debug("Linking shader program \"{}\" took {}", desc.label, string::format_duration(timer.elapsed_s()));
 
-    auto data = make_ref<ShaderProgramData>();
+    auto data = make_ref<ShaderProgramData>(device, session, linked_program);
 
     // Store program info.
-    data->linked_program = linked_program;
     data->rhi_shader_program = rhi_shader_program;
 
     // Store resulting program.

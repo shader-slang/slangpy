@@ -85,11 +85,13 @@ class SGL_API Device : public Object {
     SGL_OBJECT(cuda::Device)
 public:
     /// Constructor.
-    /// Creates a CUDA device on the same adapter as the sgl device.
-    explicit Device(const sgl::Device* device);
     explicit Device(CUcontext context);
     explicit Device(CUdevice device);
     ~Device();
+
+    /// Select the CUDA device on the same adapter as the sgl device: by LUID, then by name, and finally the first
+    /// compatible device. Initializes the CUDA driver if needed.
+    static CUdevice select_device(const sgl::Device* device);
 
     CUdevice device() const { return m_device; }
     CUcontext context() const { return m_context; }

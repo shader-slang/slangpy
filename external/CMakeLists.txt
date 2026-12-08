@@ -64,6 +64,8 @@ if(SGL_HAS_GLFW)
     set(GLFW_BUILD_TESTS OFF)
     set(GLFW_BUILD_DOCS OFF)
     set(GLFW_INSTALL OFF)
+    # GLFW 3.4 builds Wayland support by default. Keep the X11-only build that the dependency check above matches.
+    set(GLFW_BUILD_WAYLAND OFF)
     add_subdirectory(glfw)
 endif()
 
@@ -120,7 +122,7 @@ set(SGL_LOCAL_SLANG OFF CACHE BOOL "Use a local build of slang instead of downlo
 set(SGL_LOCAL_SLANG_DIR "${CMAKE_SOURCE_DIR}/../slang" CACHE PATH "Path to a local slang build")
 set(SGL_LOCAL_SLANG_BUILD_DIR "build/Debug" CACHE STRING "Build directory of the local slang build")
 
-set(SGL_SLANG_VERSION "2026.20" CACHE STRING "Slang version to download when not using a local build")
+set(SGL_SLANG_VERSION "2026.23.1" CACHE STRING "Slang version to download when not using a local build")
 
 set(SGL_SLANG_GLIBC_COMPAT OFF CACHE BOOL "Download glibc-2.28-compatible Slang binaries (for manylinux wheels)")
 
@@ -276,6 +278,8 @@ set(SLANG_RHI_BUILD_EXAMPLES OFF)
 set(SLANG_RHI_FETCH_SLANG OFF)
 set(SLANG_RHI_ENABLE_D3D11 OFF)
 set(SLANG_RHI_ENABLE_WGPU OFF)
+# Precompiled headers are enabled for slang-rhi together with SlangPy's own targets.
+set(SLANG_RHI_ENABLE_PCH ${SGL_ENABLE_PCH} CACHE BOOL "Use precompiled headers in slang-rhi" FORCE)
 # A sanitizer-enabled SlangPy build instruments all project-owned native code,
 # including the statically linked slang-rhi implementation.
 set(SLANG_RHI_ENABLE_ASAN ${SGL_ENABLE_ASAN} CACHE BOOL "Enable AddressSanitizer in slang-rhi" FORCE)
@@ -330,6 +334,24 @@ if(TARGET slang-rhi-nvapi)
     set(SGL_HAS_NVAPI ON PARENT_SCOPE)
 else()
     set(SGL_HAS_NVAPI OFF PARENT_SCOPE)
+endif()
+
+# Slang emits `#include "dx/linalg.h"` for Shader Model 6.10 cooperative vectors and matrices, which DXC does not
+# resolve to its built-in copy of the header. Ship the header matching slang-rhi's DXC version and add it to DXC's
+# include path (see SlangSession in sgl/device/shader.cpp).
+# TODO: Remove once Slang emits `#include <dx/linalg.h>`: https://github.com/shader-slang/slang/issues/14894
+if(SLANG_RHI_ENABLE_D3D12 AND (CMAKE_SYSTEM_NAME STREQUAL "Windows"))
+    get_directory_property(DXC_LINALG_HEADER_URL DIRECTORY ${SGL_RHI_SOURCE_DIR} DEFINITION SLANG_RHI_DXC_LINALG_HEADER_URL)
+    get_directory_property(DXC_LINALG_HEADER_URL_HASH DIRECTORY ${SGL_RHI_SOURCE_DIR} DEFINITION SLANG_RHI_DXC_LINALG_HEADER_URL_HASH)
+    if(DXC_LINALG_HEADER_URL)
+        set(DXC_LINALG_HEADER ${CMAKE_BINARY_DIR}/_deps/dxc-include/dx/linalg.h)
+        file(
+            DOWNLOAD "${DXC_LINALG_HEADER_URL}" "${DXC_LINALG_HEADER}"
+            EXPECTED_HASH "${DXC_LINALG_HEADER_URL_HASH}"
+            TLS_VERIFY ON
+        )
+        sgl_copy_shader_file(${DXC_LINALG_HEADER} dxc/dx)
+    endif()
 endif()
 
 if(TARGET slang-rhi-agility-sdk)

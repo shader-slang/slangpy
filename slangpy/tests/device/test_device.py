@@ -36,6 +36,42 @@ def test_create_device(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+@pytest.mark.parametrize("use_adapter_luid", [False, True])
+def test_create_device_with_cuda_interop(
+    device_type: spy.DeviceType, use_adapter_luid: bool
+) -> None:
+    """The CUDA device is created on the graphics device's adapter, with and without a known adapter."""
+    if device_type == spy.DeviceType.cuda:
+        pytest.skip("CUDA interop applies to graphics devices")
+    if device_type == spy.DeviceType.metal:
+        pytest.skip("CUDA interop is not supported on Metal")
+    if not spy.Device.enumerate_adapters(type=spy.DeviceType.cuda):
+        pytest.skip("No CUDA device available")
+    adapter_luid = None
+    if use_adapter_luid:
+        adapter_name = helpers.get_device(device_type).info.adapter_name
+        adapters = spy.Device.enumerate_adapters(type=device_type)
+        adapter_luid = next(adapter.luid for adapter in adapters if adapter.name == adapter_name)
+
+    device = spy.Device(
+        type=device_type, enable_cuda_interop=True, adapter_luid=adapter_luid, label="cuda-interop"
+    )
+    try:
+        assert device.supports_cuda_interop
+
+        # Submitting work signals the fence shared with CUDA.
+        buffer = device.create_buffer(size=16, usage=spy.BufferUsage.unordered_access)
+        encoder = device.create_command_encoder()
+        encoder.clear_buffer(buffer)
+        device.submit_command_buffer(encoder.finish())
+        device.sync_to_cuda()
+        device.sync_to_device()
+        device.wait_for_idle()
+    finally:
+        device.close()
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_device_constructor_invalid_profile(device_type: spy.DeviceType) -> None:
     device = spy.Device(type=device_type)
     try:

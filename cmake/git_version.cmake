@@ -1,44 +1,36 @@
+# Generates a header with the repository's git commit, branch and local-changes state.
+#
+#   sgl_add_git_version_header(<target> HEADER <file name> SOURCES <source>...)
+#
+# The header is written to the target's binary directory, added to the target's
+# private include directories and refreshed on every build. It is rewritten only
+# when its content changes, so unchanged builds recompile nothing. SOURCES are
+# the sources that include the header: with Ninja only they wait for the
+# refresh, other generators make the whole target wait.
+#
+# This file is also the refresh script, run with -DSGL_GIT_VERSION_HEADER=<path>.
+
+include_guard(GLOBAL)
+
 find_package(Git QUIET)
 
-set(CURRENT_LIST_DIR ${CMAKE_CURRENT_LIST_DIR})
+set(_SGL_GIT_VERSION_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(_SGL_GIT_VERSION_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
+set(_SGL_GIT_VERSION_TEMPLATE "${CMAKE_CURRENT_LIST_DIR}/git_version.h.in")
 
-if(NOT DEFINED PRE_CONFIGURE_FILE)
-    set(PRE_CONFIGURE_FILE ${CMAKE_CURRENT_LIST_DIR}/git_version.h.in)
-endif()
-
-if (NOT DEFINED POST_CONFIGURE_FILE)
-    set(POST_CONFIGURE_FILE ${CMAKE_CURRENT_BINARY_DIR}/git_version/git_version.h)
-endif()
-
-if(NOT DEFINED STATE_FILE)
-    set(STATE_FILE ${CMAKE_CURRENT_BINARY_DIR}/git_version_state)
-endif()
-
-
-function(write_state hash)
-    file(WRITE ${STATE_FILE} ${hash})
-endfunction()
-
-function(read_state hash)
-    if(EXISTS ${STATE_FILE})
-        file(READ ${STATE_FILE} content)
-        set(${hash} ${content} PARENT_SCOPE)
-    endif()
-endfunction()
-
-macro(run_git)
+# Runs git in the repository; sets `exit_code` and `output` in the calling scope.
+macro(_sgl_git_version_run_git)
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" ${ARGV}
-        WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
+        WORKING_DIRECTORY "${_SGL_GIT_VERSION_DIR}"
         RESULT_VARIABLE exit_code
         OUTPUT_VARIABLE output
-        ERROR_VARIABLE stderr
+        ERROR_QUIET
         OUTPUT_STRIP_TRAILING_WHITESPACE
     )
 endmacro()
 
-function(git_version_check)
-
+function(_sgl_git_version_write_header header)
     set(GIT_AVAILABLE "0")
     set(GIT_COMMIT "unknown")
     set(GIT_BRANCH "unknown")
@@ -47,61 +39,54 @@ function(git_version_check)
     if(Git_FOUND)
         set(GIT_AVAILABLE "1")
 
-        # Get commit
-        run_git(log -1 --format=%h)
+        _sgl_git_version_run_git(log -1 --format=%h)
         if(exit_code EQUAL 0)
-            set(GIT_COMMIT ${output})
+            set(GIT_COMMIT "${output}")
         endif()
 
-        # Get branch
-        run_git(symbolic-ref --short -q HEAD)
+        _sgl_git_version_run_git(symbolic-ref --short -q HEAD)
         if(exit_code EQUAL 0)
-            set(GIT_BRANCH ${output})
+            set(GIT_BRANCH "${output}")
         endif()
 
-        # Check for uncommitted changes
-        run_git(status --porcelain -uno)
-        if(exit_code EQUAL 0)
-            if(NOT "${output}" STREQUAL "")
-                set(GIT_DIRTY "1")
-            endif()
+        # Changed submodule commits count as local changes, but edits inside
+        # submodules do not: scanning every submodule work tree costs about a
+        # second on each build.
+        _sgl_git_version_run_git(status --porcelain -uno --ignore-submodules=dirty)
+        if(exit_code EQUAL 0 AND NOT output STREQUAL "")
+            set(GIT_DIRTY "1")
         endif()
     endif()
 
-    string(SHA256 hash "${GIT_AVAILABLE},${GIT_COMMIT},${GIT_BRANCH},${GIT_DIRTY}")
-    read_state(old_hash)
+    # configure_file leaves the header untouched when its content is unchanged.
+    configure_file("${_SGL_GIT_VERSION_TEMPLATE}" "${header}" @ONLY)
+endfunction()
 
-    # Only update git_version.h and state cache if anything changed.
-    if(NOT EXISTS ${POST_CONFIGURE_FILE}
-        OR NOT DEFINED old_hash
-        OR NOT "${hash}" STREQUAL "${old_hash}")
-        write_state(${hash})
-        get_filename_component(PARENT_DIR ${POST_CONFIGURE_FILE} DIRECTORY)
-        file(MAKE_DIRECTORY ${PARENT_DIR})
-        configure_file(${PRE_CONFIGURE_FILE} ${POST_CONFIGURE_FILE} @ONLY)
+function(sgl_add_git_version_header target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "HEADER" "SOURCES")
+    if(NOT arg_HEADER OR NOT arg_SOURCES)
+        message(FATAL_ERROR "sgl_add_git_version_header requires HEADER and SOURCES")
     endif()
 
+    set(include_dir "${CMAKE_CURRENT_BINARY_DIR}/git_version")
+    set(header "${include_dir}/${arg_HEADER}")
+
+    # Write the header during configuration so that it exists before the first build.
+    _sgl_git_version_write_header("${header}")
+
+    set(_sgl_git_version_target ${target}_git_version)
+    set(_sgl_git_version_header "${header}")
+    add_subdirectory("${_SGL_GIT_VERSION_DIR}/git_version" "${CMAKE_CURRENT_BINARY_DIR}/${target}_git_version")
+
+    target_include_directories(${target} PRIVATE "${include_dir}")
+    if(CMAKE_GENERATOR MATCHES "Ninja")
+        # Ninja runs the refresh target through its header byproduct.
+        set_property(SOURCE ${arg_SOURCES} TARGET_DIRECTORY ${target} APPEND PROPERTY OBJECT_DEPENDS "${header}")
+    else()
+        add_dependencies(${target} ${_sgl_git_version_target})
+    endif()
 endfunction()
 
-function(git_version_setup)
-    add_custom_target(git_version_run_check COMMAND ${CMAKE_COMMAND}
-        -DGIT_VERSION_RUN_CHECK=1
-        -DPRE_CONFIGURE_FILE=${PRE_CONFIGURE_FILE}
-        -DPOST_CONFIGURE_FILE=${POST_CONFIGURE_FILE}
-        -DSTATE_FILE=${STATE_FILE}
-        -P ${CURRENT_LIST_DIR}/git_version.cmake
-        BYPRODUCTS ${POST_CONFIGURE_FILE} ${STATE_FILE}
-    )
-    set_target_properties(git_version_run_check PROPERTIES FOLDER "misc")
-
-    add_library(git_version INTERFACE)
-    target_include_directories(git_version INTERFACE ${CMAKE_CURRENT_BINARY_DIR}/git_version)
-    add_dependencies(git_version git_version_run_check)
-
-    git_version_check()
-endfunction()
-
-# Used to run from external cmake process.
-if(GIT_VERSION_RUN_CHECK)
-    git_version_check()
+if(CMAKE_SCRIPT_MODE_FILE AND SGL_GIT_VERSION_HEADER)
+    _sgl_git_version_write_header("${SGL_GIT_VERSION_HEADER}")
 endif()
