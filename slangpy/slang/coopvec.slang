@@ -53,7 +53,8 @@ public extension<T : __BuiltinArithmeticType, let D : int, TensorType : IRWTenso
 
 // Differentiable tensors. Gradients flow through the per-element load/store of the tensor.
 // These extend the concrete tensor types rather than IDiffTensor/IWDiffTensor/IRWDiffTensor:
-// differentiable extensions on both IDiffTensor and IRWDiffTensor crash the Slang compiler.
+// differentiable extensions on both IDiffTensor and IRWDiffTensor crash the Slang compiler
+// (https://github.com/shader-slang/slang/issues/14920).
 
 public extension<T : __BuiltinFloatingPointType, let D : int> DiffTensor<T, D>
     where T.Differential : IAtomicAddable
