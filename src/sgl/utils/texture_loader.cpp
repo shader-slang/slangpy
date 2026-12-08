@@ -90,6 +90,7 @@ inline bool has_format_support(Device* device, Format format, FormatSupport requ
  *   (if a RGBA format exists).
  * - \c Options::srgb_mode selects whether 8-bit RGBA uses \c Format::rgba8_unorm_srgb.
  * Automatic interpretation follows bitmap metadata; explicit linear/sRGB overrides it.
+ * 16-bit sRGB images have no matching format and are decoded to linear by \c convert_bitmap.
  *
  * - \c Options::load_as_normalized
  *   8/16-bit integer bitmap will be determined as normalized resource format.
@@ -337,6 +338,25 @@ inline ref<Bitmap> reduce_bitmap(ref<Bitmap> bitmap, Format format, uint32_t max
 inline SourceImage convert_bitmap(Device* device, ref<Bitmap> bitmap, const TextureLoader::Options& options)
 {
     using PixelFormat = Bitmap::PixelFormat;
+
+    // No 16-bit sRGB texture formats exist, so sRGB-encoded 16-bit images are decoded to linear here.
+    // 16-bit linear storage keeps more precision than 8-bit sRGB, so the component type is unchanged.
+    const bool srgb
+        = options.srgb_mode == SRGBMode::srgb || (options.srgb_mode == SRGBMode::automatic && bitmap->srgb_gamma());
+    if (srgb && bitmap->component_type() == Bitmap::ComponentType::uint16) {
+        // A borrowed view changes interpretation without mutating the caller's bitmap.
+        Bitmap encoded(
+            bitmap->pixel_format(),
+            bitmap->component_type(),
+            bitmap->width(),
+            bitmap->height(),
+            0,
+            {},
+            bitmap->data(),
+            true
+        );
+        bitmap = encoded.convert(bitmap->pixel_format(), bitmap->component_type(), false);
+    }
 
     auto [format, convert_to_rgba] = determine_texture_format(
         device,
