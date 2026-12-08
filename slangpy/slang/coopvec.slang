@@ -50,3 +50,52 @@ public extension<T : __BuiltinArithmeticType, let D : int, TensorType : IRWTenso
     _SLANGPY_COOPVEC_LOAD
     _SLANGPY_COOPVEC_STORE
 }
+
+// Differentiable tensors. Gradients flow through the per-element load/store of the tensor.
+// These extend the concrete tensor types rather than IDiffTensor/IWDiffTensor/IRWDiffTensor:
+// differentiable extensions on both IDiffTensor and IRWDiffTensor crash the Slang compiler.
+
+public extension<T : __BuiltinFloatingPointType, let D : int> DiffTensor<T, D>
+    where T.Differential : IAtomicAddable
+{
+    [Differentiable]
+    _SLANGPY_COOPVEC_LOAD
+}
+
+public extension<T : __BuiltinFloatingPointType, let D : int> PrimalTensor<T, D>
+    where T.Differential : IAtomicAddable
+{
+    [Differentiable]
+    _SLANGPY_COOPVEC_LOAD
+}
+
+public extension<T : __BuiltinFloatingPointType, let D : int> WDiffTensor<T, D>
+{
+    [Differentiable]
+    _SLANGPY_COOPVEC_STORE
+}
+
+public extension<T : __BuiltinFloatingPointType, let D : int> WPrimalTensor<T, D>
+    where T.Differential : IAtomicAddable
+{
+    [Differentiable]
+    _SLANGPY_COOPVEC_STORE
+}
+
+public extension<T : __BuiltinFloatingPointType, let D : int> RWDiffTensor<T, D>
+    where T.Differential : IAtomicAddable
+{
+    [Differentiable]
+    _SLANGPY_COOPVEC_LOAD
+    [Differentiable]
+    _SLANGPY_COOPVEC_STORE
+}
+
+public extension<T : __BuiltinFloatingPointType, let D : int> RWPrimalTensor<T, D>
+    where T.Differential : IAtomicAddable
+{
+    [Differentiable]
+    _SLANGPY_COOPVEC_LOAD
+    [Differentiable]
+    _SLANGPY_COOPVEC_STORE
+}
