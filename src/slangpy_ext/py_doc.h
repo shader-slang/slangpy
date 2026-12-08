@@ -4304,6 +4304,8 @@ static const char *mkd_doc_sgl_Feature_int16 = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_int64 = R"doc()doc";
 
+static const char *mkd_doc_sgl_Feature_linear_algebra1 = R"doc()doc";
+
 static const char *mkd_doc_sgl_Feature_mesh_shader = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_multi_view = R"doc()doc";
