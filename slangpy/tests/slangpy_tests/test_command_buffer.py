@@ -6,6 +6,7 @@ import pytest
 import numpy as np
 from slangpy import Module, Tensor
 from slangpy import CommandQueueType, DeviceType, float3
+from slangpy import CaptureLoggerOutput, Device, Logger, LogLevel
 from slangpy.testing import helpers
 
 
@@ -181,6 +182,53 @@ def test_reuse_finished_command_encoder(device_type: DeviceType):
     # Reusing a finished command encoder must raise a clean error rather than crash.
     with pytest.raises(Exception, match="Command encoder is finished"):
         polynomial.append_to(command_encoder, a, b, _result=res)
+
+
+ERROR_ENDS_PASS_SOURCE = r"""
+float3 scale3(float3 v) { return v * 2; }
+"""
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_append_error_ends_pass(device_type: DeviceType):
+    # A call that fails while binding its arguments must end its compute pass, so the caller's
+    # encoder can take the next pass. RHI validation logs an error for a pass left open.
+    # The device's RHI logger copies the global logger's outputs when the device is created,
+    # so the capture output is attached before creating a dedicated device.
+    log = CaptureLoggerOutput(LogLevel.error)
+    logger = Logger.get()
+    logger.add_output(log)
+    try:
+        device = Device(
+            type=device_type,
+            enable_debug_layers=True,
+            label=f"append-error-ends-pass-{device_type.name}",
+        )
+        try:
+            module = Module.load_from_source(
+                device, "append_error_ends_pass", ERROR_ENDS_PASS_SOURCE
+            )
+            good = Tensor.from_numpy(device, np.arange(12, dtype=np.float32).reshape(4, 3))
+            bad = Tensor.from_numpy(device, np.zeros((4, 2), dtype=np.float32))
+            res = Tensor.empty_like(good)
+
+            encoder = device.create_command_encoder()
+            with pytest.raises(ValueError, match="does not match expected shape"):
+                module.scale3.append_to(encoder, bad)
+            module.scale3.append_to(encoder, good, _result=res)
+            device.submit_command_buffer(encoder.finish())
+            device.wait_for_idle()
+            result = res.to_numpy()
+            expected = good.to_numpy() * 2
+        finally:
+            device.close()
+    finally:
+        logger.remove_output(log)
+        gc.collect()
+
+    messages = log.take()
+    assert not any("must not be in a render, compute or ray-tracing pass" in m for m in messages)
+    assert np.allclose(result, expected)
 
 
 if __name__ == "__main__":
