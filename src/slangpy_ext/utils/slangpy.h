@@ -423,7 +423,7 @@ public:
     void set_python_type(const ref<NativeMarshall>& python_type) { m_python_type = python_type; }
 
     /// Get the vector slang type.
-    ref<refl::Type> vector_type() const { return m_vector_type; }
+    const ref<refl::Type>& vector_type() const { return m_vector_type; }
 
     /// Set the vector slang type.
     void set_vector_type(ref<refl::Type> vector_type) { m_vector_type = vector_type; }
