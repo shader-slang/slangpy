@@ -20,6 +20,7 @@ from slangpy.reflection import (
     ResourceType,
     TensorAccess,
     VectorType,
+    CoopVecType,
 )
 import slangpy.reflection.vectorize as spyvec
 
@@ -378,6 +379,11 @@ def resolve_dimensionality(
 def gen_calldata(
     self: ITensorMarshall, cgb: CodeGenBlock, context: BindContext, binding: BoundVariable
 ):
+    if isinstance(binding.vector_type, CoopVecType):
+        # Cooperative vector load/store lives in a separate module, so that kernels that do
+        # not use cooperative vectors do not pay for compiling it.
+        cgb.add_import("slangpy_coopvec")
+
     if isinstance(binding.vector_type, ITensorType):
         type_name = ITensorType.build_tensor_name(
             element_type=self.slang_element_type,

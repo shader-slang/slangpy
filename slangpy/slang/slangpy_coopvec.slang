@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-implementing slangpy;
+module slangpy_coopvec;
+
+import slangpy;
 
 // Cooperative vector (CoopVec<T, N>) support for tensors.
 // A tensor of scalars loads and stores a CoopVec<T, N> from/to its innermost dimension,
 // in the same way as vector<T, N>.
+//
+// This is a separate module rather than part of slangpy, so that kernels that do not use
+// cooperative vectors do not pay its compile cost. Generated kernels import it only when a
+// tensor is bound to a CoopVec parameter or return value (see tensorcommon.gen_calldata).
 
 #define _SLANGPY_COOPVEC_LOAD                                                                                          \
     public void __slangpy_load<let N : int>(ContextND<D - 1> context, out CoopVec<T, N> value)                         \
