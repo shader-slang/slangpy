@@ -1002,7 +1002,13 @@ NativeCallData::exec(NativeCallRuntimeOptions& opts, CommandEncoder* command_enc
             ComputePipeline* pipeline = dynamic_cast<ComputePipeline*>(m_pipeline.get());
             SGL_ASSERT(pipeline != nullptr);
             ShaderCursor cursor(pass_encoder->bind_pipeline(pipeline));
-            bind_call_data(cursor);
+            // End the pass if binding throws, so the caller's command encoder is left usable.
+            try {
+                bind_call_data(cursor);
+            } catch (...) {
+                pass_encoder->end();
+                throw;
+            }
             uint3 dispatch_thread_count
                 = dispatch_thread_count_from_total_threads(m_device, pipeline->thread_group_size(), total_threads);
             pass_encoder->dispatch(dispatch_thread_count);
@@ -1012,7 +1018,12 @@ NativeCallData::exec(NativeCallRuntimeOptions& opts, CommandEncoder* command_enc
             RayTracingPipeline* pipeline = dynamic_cast<RayTracingPipeline*>(m_pipeline.get());
             SGL_ASSERT(pipeline != nullptr);
             ShaderCursor cursor(pass_encoder->bind_pipeline(pipeline, m_shader_table));
-            bind_call_data(cursor);
+            try {
+                bind_call_data(cursor);
+            } catch (...) {
+                pass_encoder->end();
+                throw;
+            }
             pass_encoder->dispatch_rays(0, uint3(total_threads, 1, 1));
             pass_encoder->end();
         }

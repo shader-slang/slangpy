@@ -206,6 +206,11 @@ NB_NOINLINE void bind_reflection_value_types(nb::module_& native_refl)
         .def_prop_ro("scalar_type", &refl::VectorType::scalar_type, D_NA(VectorType, scalar_type))
         .def_prop_ro("slang_scalar_type", &refl::VectorType::slang_scalar_type, D_NA(VectorType, slang_scalar_type));
 
+    nb::class_<refl::CoopVecType, refl::Type>(native_refl, "CoopVecType", D_NA(CoopVecType))
+        .def_prop_ro("num_elements", &refl::CoopVecType::num_elements, D_NA(CoopVecType, num_elements))
+        .def_prop_ro("scalar_type", &refl::CoopVecType::scalar_type, D_NA(CoopVecType, scalar_type))
+        .def_prop_ro("slang_scalar_type", &refl::CoopVecType::slang_scalar_type, D_NA(CoopVecType, slang_scalar_type));
+
     nb::class_<refl::MatrixType, refl::Type>(native_refl, "MatrixType", D_NA(MatrixType))
         .def_prop_ro("rows", &refl::MatrixType::rows, D_NA(MatrixType, rows))
         .def_prop_ro("cols", &refl::MatrixType::cols, D_NA(MatrixType, cols))

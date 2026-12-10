@@ -8,6 +8,7 @@ from .reflectiontypes import (
     VoidType,
     ScalarType,
     VectorType,
+    CoopVecType,
     MatrixType,
     ArrayType,
     StructType,

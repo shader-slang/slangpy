@@ -20,6 +20,7 @@ from slangpy.reflection import (
     ResourceType,
     TensorAccess,
     VectorType,
+    CoopVecType,
 )
 import slangpy.reflection.vectorize as spyvec
 
@@ -259,6 +260,11 @@ def resolve_types(self: ITensorMarshall, context: BindContext, bound_type: Slang
     if as_vector is not None:
         return [as_vector]
 
+    # Tensor of scalars can load cooperative vectors of known size
+    as_coopvec = spyvec.scalar_to_sized_coopvec(self_element_type, bound_type)
+    if as_coopvec is not None:
+        return [as_coopvec]
+
     # Tensor of scalars can load arrays of vectors of known size
     # e.g. float tensor -> float2[4] parameter, including generic vector<T,N>[M]
     if (
@@ -373,6 +379,11 @@ def resolve_dimensionality(
 def gen_calldata(
     self: ITensorMarshall, cgb: CodeGenBlock, context: BindContext, binding: BoundVariable
 ):
+    if isinstance(binding.vector_type, CoopVecType):
+        # Cooperative vector load/store lives in a separate module, so that kernels that do
+        # not use cooperative vectors do not pay for compiling it.
+        cgb.add_import("slangpy_coopvec")
+
     if isinstance(binding.vector_type, ITensorType):
         type_name = ITensorType.build_tensor_name(
             element_type=self.slang_element_type,

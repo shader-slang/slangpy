@@ -9,6 +9,20 @@ SlangPy uses a `semantic versioning <http://semver.org>`__ policy for its API.
 
 Unreleased
 ----------
+- Support cooperative vectors (``CoopVec<T, N>``) in the functional API. A tensor,
+  numpy array or torch tensor of scalars binds to a ``CoopVec<T, N>`` parameter
+  through its innermost dimension, as with ``vector<T, N>``, including ``out`` and
+  ``inout`` parameters. ``CoopVec<T, N>`` return values are returned as a tensor of
+  ``T`` with an extra innermost dimension of size ``N``. Gradients propagate through
+  ``CoopVec`` parameters and return values in ``bwds`` calls and torch autograd.
+  ``CoopVec<T, N>`` is reflected as ``slangpy.reflection.CoopVecType``.
+- **Breaking:** Tensors bound to a vector, matrix, array or ``CoopVec`` parameter
+  must now have trailing dimensions that match the parameter type; otherwise the
+  call raises ``ValueError``. Previously, a mismatched tensor (e.g. a ``(16, 2)``
+  float tensor bound to ``float4``) was accepted, and the kernel read and wrote past
+  the end of each row.
+- End the compute or ray-tracing pass when binding a functional API call fails, so
+  the caller's command encoder can still be used.
 - Fix CUDA interop signaling the device's global fence from both the graphics queue
   and the CUDA stream without ordering between them. ``sync_to_cuda`` now signals a
   separate shared fence that only CUDA signals, so it stays a one-way CUDA -> device

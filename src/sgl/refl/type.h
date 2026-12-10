@@ -198,6 +198,25 @@ private:
     int m_num_elements = 0;
 };
 
+/// Reflection type for cooperative vectors (CoopVec<T, N>).
+class SGL_API CoopVecType final : public Type {
+    SGL_OBJECT(CoopVecType)
+public:
+    CoopVecType(ref<Layout> layout, ref<const TypeReflection> reflection);
+
+    bool is_generic() const override;
+    /// Return the number of elements, or 0 for an unresolved generic size.
+    int num_elements() const { return m_num_elements; }
+    /// Return the scalar element type, or null if it is unresolved.
+    ref<ScalarType> scalar_type() const;
+    /// Return the low-level Slang scalar type id of the elements, or none if it is unresolved.
+    TypeReflection::ScalarType slang_scalar_type() const;
+    std::string vector_type_name() const override;
+
+private:
+    int m_num_elements = 0;
+};
+
 /// Reflection type for matrix values.
 class SGL_API MatrixType final : public Type {
     SGL_OBJECT(MatrixType)

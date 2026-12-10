@@ -87,44 +87,44 @@ namespace {
     /// Validate that a tensor's trailing dimensions match the expected vector type shape.
     /// This mirrors the validation in Python's torchtensormarshall.py
     /// Throws nb::value_error to match the Python behavior
-    void validate_tensor_shape(const Shape& tensor_shape, const Shape& vector_shape)
+    /// Only the leading vector_shape.size() - skip_inner dimensions of the vector shape are checked,
+    /// which allows skipping dimensions already covered by the tensor's element type without
+    /// allocating a new shape.
+    void validate_tensor_shape(const Shape& tensor_shape, const Shape& vector_shape, size_t skip_inner = 0)
     {
-        const size_t vector_dims = vector_shape.size();
+        const size_t vector_dims = vector_shape.size() > skip_inner ? vector_shape.size() - skip_inner : 0;
         if (vector_dims == 0) {
             return; // No vector shape to validate against
-        }
-
-        const size_t tensor_dims = tensor_shape.size();
-        if (tensor_dims < vector_dims) {
-            throw nb::value_error(
-                fmt::format(
-                    "Tensor shape {} does not match expected shape {}",
-                    tensor_shape.to_string(),
-                    vector_shape.to_string()
-                )
-                    .c_str()
-            );
         }
 
         // Get raw pointers once to avoid per-element m_uses_heap branching
         const int* tensor_data = tensor_shape.data();
         const int* vector_data = vector_shape.data();
 
+        auto fail = [&]()
+        {
+            std::vector<int> expected(vector_data, vector_data + vector_dims);
+            throw nb::value_error(
+                fmt::format(
+                    "Tensor shape {} does not match expected shape {}",
+                    tensor_shape.to_string(),
+                    Shape(expected).to_string()
+                )
+                    .c_str()
+            );
+        };
+
+        const size_t tensor_dims = tensor_shape.size();
+        if (tensor_dims < vector_dims)
+            fail();
+
         // Check trailing dimensions
         for (size_t i = 0; i < vector_dims; i++) {
             int expected = vector_data[vector_dims - 1 - i];
             int actual = tensor_data[tensor_dims - 1 - i];
             // -1 acts as a wildcard (matches any size)
-            if (expected != -1 && actual != expected) {
-                throw nb::value_error(
-                    fmt::format(
-                        "Tensor shape {} does not match expected shape {}",
-                        tensor_shape.to_string(),
-                        vector_shape.to_string()
-                    )
-                        .c_str()
-                );
-            }
+            if (expected != -1 && actual != expected)
+                fail();
         }
     }
 } // anonymous namespace
@@ -473,6 +473,16 @@ void TensorMarshall::write_native_tensor_fields(
     SGL_UNUSED(read_back);
 
     const Shape& shape = tensor->shape();
+    // Reject tensors whose trailing dimensions do not match the bound vector type (e.g. a
+    // (16,2) tensor of float bound to float4 or CoopVec<float,4>), which would otherwise read
+    // and write past the end of each row. Only the vector dimensions not already covered by
+    // the tensor's element type (e.g. a tensor of float2 bound to float2) map to tensor
+    // dimensions.
+    if (const ref<refl::Type>& vector_type = binding->vector_type(); vector_type && m_slang_element_type) {
+        const Shape& vector_shape = vector_type->shape();
+        if (vector_shape.valid())
+            validate_tensor_shape(shape, vector_shape, m_slang_element_type->num_dims());
+    }
     Shape strides
         = apply_broadcast_stride_zeroing(tensor->strides(), shape, binding->transform(), context->call_shape());
 
@@ -510,12 +520,27 @@ void TensorMarshall::read_calldata(
 
 nb::object TensorMarshall::create_output(CallContext* context, NativeBoundVariableRuntime* binding) const
 {
-    SGL_UNUSED(binding);
-
     // Get type, buffer layout and shape.
     ref<refl::Type> dtype = m_slang_element_type;
     ref<TypeLayoutReflection> layout = m_element_layout;
-    auto& shape = context->call_shape();
+    Shape shape = context->call_shape();
+
+    // If the bound type has more dimensions than the tensor element type (e.g. CoopVec<half, N>
+    // returned into a tensor of half), the remaining dimensions become innermost tensor dimensions.
+    if (binding && binding->vector_type() && dtype) {
+        const Shape& vector_shape = binding->vector_type()->shape();
+        size_t element_dims = dtype->num_dims();
+        if (vector_shape.valid() && vector_shape.size() > element_dims) {
+            const size_t call_dims = shape.size();
+            const size_t extra_dims = vector_shape.size() - element_dims;
+            Shape full_shape(call_dims + extra_dims);
+            for (size_t i = 0; i < call_dims; ++i)
+                full_shape[i] = shape[i];
+            for (size_t i = 0; i < extra_dims; ++i)
+                full_shape[call_dims + i] = vector_shape[i];
+            shape = std::move(full_shape);
+        }
+    }
 
     // Create a new structured buffer for storage.
     BufferDesc buffer_desc;

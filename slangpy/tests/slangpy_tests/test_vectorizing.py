@@ -268,6 +268,19 @@ def test_implicit_tensor_to_vector(device_type: DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_fail_tensor_to_vector_trailing_dim_mismatch(device_type: DeviceType):
+
+    device = helpers.get_device(device_type)
+    function = helpers.create_function_from_module(device, "foo3", SIMPLE_FUNC)
+
+    # The innermost dimension (2) does not match the vector size (3).
+    tensor = Tensor.from_numpy(device, np.zeros((10, 2), dtype=np.float32))
+
+    with pytest.raises(ValueError, match="does not match expected shape"):
+        function(tensor)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_fail_implicit_dimension_adding_vectorization(device_type: DeviceType):
 
     device = helpers.get_device(device_type)

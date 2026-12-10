@@ -531,6 +531,38 @@ std::unordered_map<std::string, ref<Field>> VectorType::build_fields()
     return fields;
 }
 
+CoopVecType::CoopVecType(ref<Layout> layout, ref<const TypeReflection> reflection)
+    : Type(std::move(layout), std::move(reflection), nullptr, empty_shape())
+{
+    auto args = m_layout->get_resolved_generic_args(m_reflection.get());
+    m_num_elements = int_arg_or_zero(args, 1);
+    set_element_type(type_arg_or_unknown(*m_layout, args, 0));
+    set_local_shape(shape_from_vector({m_num_elements}));
+}
+
+bool CoopVecType::is_generic() const
+{
+    return m_num_elements == 0 || is_generic_type(m_element_type);
+}
+
+ref<ScalarType> CoopVecType::scalar_type() const
+{
+    return dynamic_ref_cast<ScalarType>(m_element_type);
+}
+
+TypeReflection::ScalarType CoopVecType::slang_scalar_type() const
+{
+    ref<ScalarType> scalar = scalar_type();
+    return scalar ? scalar->slang_scalar_type() : TypeReflection::ScalarType::none_;
+}
+
+std::string CoopVecType::vector_type_name() const
+{
+    if (is_generic())
+        return "Unknown";
+    return fmt::format("CoopVec<{},{}>", m_element_type->vector_type_name(), m_num_elements);
+}
+
 MatrixType::MatrixType(ref<Layout> layout, ref<const TypeReflection> reflection)
     : Type(std::move(layout), std::move(reflection), nullptr, empty_shape())
 {
@@ -914,6 +946,8 @@ ref<Type> create_builtin_type(Layout& layout, ref<const TypeReflection> reflecti
         return make_ref<TensorViewType>(layout_ref, std::move(reflection));
     if (name == "DiffTensorView")
         return make_ref<DiffTensorViewType>(layout_ref, std::move(reflection));
+    if (name == "CoopVec" && reflection->kind() == TypeReflection::Kind::struct_)
+        return make_ref<CoopVecType>(layout_ref, std::move(reflection));
 
     switch (reflection->kind()) {
     case TypeReflection::Kind::scalar:

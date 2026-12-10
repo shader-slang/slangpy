@@ -19,6 +19,7 @@ from slangpy.reflection.reflectiontypes import (
     SlangType,
     VectorType,
     MatrixType,
+    CoopVecType,
 )
 from slangpy.reflection.lookup import innermost_type
 from slangpy.builtin.tensor import is_nested_array
@@ -91,7 +92,7 @@ def create_vr_type_for_value(layout: SlangProgramLayout, value: Any):
         return NumpyMarshall(layout, value.dtype, value.ndim, True)
     elif isinstance(value, ReturnContext):
         st = value.slang_type
-        if isinstance(st, (ScalarType, VectorType, MatrixType)) or is_nested_array(st):
+        if isinstance(st, (ScalarType, VectorType, MatrixType, CoopVecType)) or is_nested_array(st):
             scalar_type = innermost_type(st).slang_scalar_type
             dtype = np.dtype(SCALAR_TYPE_TO_NUMPY_TYPE[scalar_type])
             return NumpyMarshall(
@@ -102,7 +103,7 @@ def create_vr_type_for_value(layout: SlangProgramLayout, value: Any):
             )
         else:
             raise ValueError(
-                f"Numpy values can only be automatically returned from scalar, vector, matrix, or array-of-scalar/vector/matrix types. Got {st}"
+                f"Numpy values can only be automatically returned from scalar, vector, matrix, cooperative vector, or array-of-scalar/vector/matrix types. Got {st}"
             )
     else:
         raise ValueError(f"Unexpected type {type(value)} attempting to create numpy marshall")

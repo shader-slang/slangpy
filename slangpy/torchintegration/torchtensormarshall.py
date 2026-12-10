@@ -22,6 +22,7 @@ from slangpy.reflection.reflectiontypes import (
     ScalarType,
     VectorType,
     MatrixType,
+    CoopVecType,
     TensorType,
     TensorAccess,
     DiffTensorViewType,
@@ -123,6 +124,7 @@ class TorchTensorMarshall(NativeTorchTensorMarshall):
             or isinstance(slang_dtype, ScalarType)
             or isinstance(slang_dtype, VectorType)
             or isinstance(slang_dtype, MatrixType)
+            or isinstance(slang_dtype, CoopVecType)
         )
         if not can_convert or len(slang_dtype.shape) > 2:
             raise ValueError(f"Torch tensors do not support data type {slang_dtype.full_name}")

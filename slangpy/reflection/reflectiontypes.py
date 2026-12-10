@@ -11,6 +11,7 @@ from slangpy.core.native import Shape
 from slangpy.native_refl import (
     ArrayType,
     ByteAddressBufferType,
+    CoopVecType,
     DiffTensorViewType,
     DifferentialPairType,
     Field as SlangField,
