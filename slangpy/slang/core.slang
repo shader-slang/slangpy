@@ -449,9 +449,6 @@ public struct StridedLayout<let D : int>
 }
 
 
-// #pragma warning(push)
-// #pragma warning(disable: 30856)
-
 namespace impl
 {
     // Utility interface to check if a python type is safe to replace by the target
@@ -510,5 +507,3 @@ namespace impl
     // If it succeeds, the interface requirements are satisfied.
     struct AllowedConversionWitness<From, To : IConvertibleFrom<From>> { }
 }
-
-// #pragma warning(pop)

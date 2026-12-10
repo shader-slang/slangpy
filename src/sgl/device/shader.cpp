@@ -581,11 +581,6 @@ void SlangSession::create_session(SlangSessionBuild& build)
     else if (options.matrix_layout == SlangMatrixLayout::column_major)
         session_options.add(slang::CompilerOptionName::MatrixLayoutColumn, true);
 
-    // TODO: Globally disable warning E30856.
-    // warning[E30856]: the extension is non-standard and may not work as intended because the generic parameter 'X' is
-    // not referenced by extension target type 'Y' This is a workaround for an issue in the Slang compiler:
-    // https://github.com/shader-slang/slang/issues/8166
-    session_options.add(slang::CompilerOptionName::DisableWarning, std::string_view("30856"));
     // TODO: Globally disable warning E31010.
     // warning[E31010]: Link-time constant sized arrays are a work in progress feature, some aspects of the reflection
     // API may not work This is a workaround for an issue in the Slang compiler:

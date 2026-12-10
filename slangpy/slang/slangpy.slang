@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 module slangpy;
 
-// TODO: Disable warning 30856 for the entire slangpy module.
-// This is a workaround for an issue in the Slang compiler:
-// https://github.com/shader-slang/slang/issues/8166
-// Once fixed, we should go back to locally disabling the warnings where needed.
-// Searching for "// #pragma warning(disable: 30856)" should reveal the relevant instances.
-// Edit: Even this workaround isn't reliable, so we currently disable the warning globally in shader.cpp
+// Disable warning 30856 for the entire slangpy module.
+// warning[E30856]: the extension is non-standard and may not work as intended because the generic parameter 'X' is
+// not referenced by extension target type 'Y'
+// The vectorization and type conversion extensions rely on this pattern throughout the module.
 #pragma warning(disable: 30856)
 
 __include "vectorize.slang";
