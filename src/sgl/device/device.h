@@ -1004,7 +1004,12 @@ private:
     // Imported buffers and the semaphore must be released before the CUDA context.
     bool m_supports_cuda_interop{false};
     ref<cuda::Device> m_cuda_device;
+    /// CUDA import of the global fence. CUDA only waits on it (device -> CUDA).
     ref<cuda::ExternalSemaphore> m_cuda_semaphore;
+    /// Shared fence signaled only by CUDA and waited on by the graphics queue (CUDA -> device).
+    ref<Fence> m_cuda_to_device_fence;
+    /// CUDA import of m_cuda_to_device_fence.
+    ref<cuda::ExternalSemaphore> m_cuda_to_device_semaphore;
 
     Slang::ComPtr<slang::IGlobalSession> m_global_session;
     ref<HotReload> m_hot_reload;

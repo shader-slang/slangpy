@@ -9,6 +9,12 @@ SlangPy uses a `semantic versioning <http://semver.org>`__ policy for its API.
 
 Unreleased
 ----------
+- Fix CUDA interop signaling the device's global fence from both the graphics queue
+  and the CUDA stream without ordering between them. ``sync_to_cuda`` now signals a
+  separate shared fence that only CUDA signals, so it stays a one-way CUDA -> device
+  barrier. Previously this could lose the Vulkan device on NVIDIA Tegra (#1313), and
+  ``is_submit_finished`` and ``wait_for_submit`` could report a submit as finished
+  before it completed.
 - Add ``CaptureLoggerOutput``, a logger output that records messages in memory
   without calling into Python. A Python ``LoggerOutput`` deadlocks when worker
   threads log while a native call holds the GIL; this output does not.
