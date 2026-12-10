@@ -656,9 +656,7 @@ template void CursorWriteWrappers<ShaderCursor, ShaderOffset>::_set_vector(
     }
 
 SET_SCALAR(bool, bool_);
-// bool1 case specifically cannot be handled due to:
-// https://github.com/shader-slang/slang/issues/7441
-// SET_VECTOR(bool1, bool_);
+SET_VECTOR(bool1, bool_);
 SET_VECTOR(bool2, bool_);
 SET_VECTOR(bool3, bool_);
 SET_VECTOR(bool4, bool_);
@@ -719,12 +717,5 @@ SET_SCALAR(double, float64);
 #undef SET_SCALAR
 #undef SET_VECTOR
 #undef SET_MATRIX
-
-template<>
-SGL_API void ShaderCursor::set(const bool1& v) const
-{
-    SGL_CHECK(_get_device_type() != DeviceType::cuda, "bool1 currently not supported due to CUDA backend issues.");
-    _set_vector(&v, sizeof(v), TypeReflection::ScalarType::bool_, 1);
-}
 
 } // namespace sgl
