@@ -3,7 +3,6 @@ implementing slangpy;
 
 public struct ContextND<let N: int>
 {
-    // Workaround for slang bug #6039
     public uint3 thread_id;
     public int[N] call_id;
 

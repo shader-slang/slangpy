@@ -208,7 +208,7 @@ class Module(BaseModule):
         if name in self._attr_cache:
             return self._attr_cache[name]
 
-        # Check if it is a function first (workaround for slang #6317)
+        # Check if it is a function first
         slang_function = self.layout.find_function_by_name(name)
         if slang_function is not None:
             res = Function(module=self, func=slang_function, struct=None, options=self.options)
