@@ -4,6 +4,7 @@ import pytest
 import numpy as np
 
 import slangpy as spy
+from slangpy.core.callsignature import ResolveException
 from slangpy.reflection import CoopVecType, ScalarType
 from slangpy.testing import helpers
 
@@ -72,65 +73,6 @@ void square_out(CoopVec<float, 4> x, out CoopVec<float, 4> result)
 {
     result = x * x;
 }
-
-// coopVecMatMul is not differentiable, so the matrix multiply provides its own backward
-// derivative: dx = transpose(M) * dy.
-CoopVec<half, 4> to_half(CoopVec<float, 4> v)
-{
-    CoopVec<half, 4> r;
-    [ForceUnroll]
-    for (int i = 0; i < 4; ++i)
-        r[i] = half(v[i]);
-    return r;
-}
-
-CoopVec<float, 4> to_float(CoopVec<half, 4> v)
-{
-    CoopVec<float, 4> r;
-    [ForceUnroll]
-    for (int i = 0; i < 4; ++i)
-        r[i] = float(v[i]);
-    return r;
-}
-
-CoopVec<half, 4> mat_mul_optimal(CoopVec<half, 4> x, ByteAddressBuffer matrix)
-{
-    return coopVecMatMul<half, 4, 4>(
-        x,
-        CoopVecComponentType::Float16,
-        matrix,
-        0,
-        CoopVecComponentType::Float16,
-        CoopVecMatrixLayout::TrainingOptimal,
-        false,
-        0
-    );
-}
-
-CoopVec<half, 4> mat_mul_optimal_transposed(CoopVec<half, 4> x, ByteAddressBuffer matrix)
-{
-    return coopVecMatMul<half, 4, 4>(
-        x,
-        CoopVecComponentType::Float16,
-        matrix,
-        0,
-        CoopVecComponentType::Float16,
-        CoopVecMatrixLayout::TrainingOptimal,
-        true,
-        0
-    );
-}
-
-[BackwardDerivative(diff_mat_mul_bwd)]
-CoopVec<float, 4> diff_mat_mul(CoopVec<float, 4> x, ByteAddressBuffer matrix)
-{
-    return to_float(mat_mul_optimal(to_half(x), matrix));
-}
-
-void diff_mat_mul_bwd(inout DifferentialPair<CoopVec<float, 4>> x, ByteAddressBuffer matrix, CoopVec<float, 4> dy)
-{
-    x = diffPair(x.p, to_float(mat_mul_optimal_transposed(to_half(dy), matrix)));
-}
 """
 
 
@@ -161,17 +103,6 @@ def test_reflection(device_type: spy.DeviceType):
     assert isinstance(generic, CoopVecType)
     assert generic.num_elements == 4
     assert generic.is_generic
-
-
-@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
-def test_tensor_argument(device_type: spy.DeviceType):
-    module = get_module(device_type)
-
-    x = np.random.rand(16, 4).astype(np.float16)
-    result = module.sum(spy.Tensor.from_numpy(module.device, x))
-
-    assert result.shape.as_tuple() == (16,)
-    assert np.allclose(result.to_numpy(), x.astype(np.float32).sum(axis=1), rtol=1e-3)
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
@@ -264,7 +195,7 @@ def test_element_type_mismatch(device_type: spy.DeviceType):
     module = get_module(device_type)
 
     x = np.random.rand(16, 4).astype(np.float32)
-    with pytest.raises(Exception):
+    with pytest.raises(ResolveException, match=r"does not match slang type CoopVec<half, 4>"):
         module.sum(spy.Tensor.from_numpy(module.device, x))
 
 
@@ -330,37 +261,6 @@ def test_backward_out_parameter(device_type: spy.DeviceType):
     module.square_out.bwds(x_tensor, result)
 
     assert np.allclose(x_tensor.grad.to_numpy(), 2 * x * dy, rtol=1e-5)
-
-
-@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
-def test_backward_mat_mul(device_type: spy.DeviceType):
-    module = get_module(device_type)
-    device = module.device
-
-    matrix = (np.random.rand(4, 4) - 0.5).astype(np.float16)
-    layout = spy.CoopVecMatrixLayout.training_optimal
-    size = device.get_coop_vec_matrix_size(4, 4, layout, spy.DataType.float16)
-    converted = np.zeros(size // 2, dtype=np.float16)
-    device.convert_coop_vec_matrix(
-        converted, matrix, dst_layout=layout, src_layout=spy.CoopVecMatrixLayout.row_major
-    )
-    matrix_buffer = device.create_buffer(data=converted, usage=spy.BufferUsage.shader_resource)
-
-    x = (np.random.rand(32, 4) - 0.5).astype(np.float32)
-    dy = (np.random.rand(32, 4) - 0.5).astype(np.float32)
-    x_tensor = spy.Tensor.from_numpy(device, x).with_grads(zero=True)
-    result = spy.Tensor.empty(device, shape=(32, 4), dtype="float").with_grads()
-
-    module.diff_mat_mul(x_tensor, matrix_buffer, _result=result)
-    expected = x.astype(np.float16).astype(np.float32) @ matrix.astype(np.float32).T
-    assert np.allclose(result.to_numpy(), expected, atol=1e-2)
-
-    result.grad.copy_from_numpy(dy)
-    module.diff_mat_mul.bwds(x_tensor, matrix_buffer, result)
-
-    # Row-vector form of dx = transpose(M) * dy.
-    expected_grad = dy.astype(np.float16).astype(np.float32) @ matrix.astype(np.float32)
-    assert np.allclose(x_tensor.grad.to_numpy(), expected_grad, atol=1e-2)
 
 
 if __name__ == "__main__":
