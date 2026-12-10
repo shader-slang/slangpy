@@ -455,10 +455,16 @@ void Device::init()
         if (!m_cuda_device)
             m_cuda_device = make_ref<cuda::Device>(cuda::Device::select_device(this));
 
-        // Create the semaphore for interop
+        // Create a second shared fence for CUDA -> device synchronization. Only the CUDA stream signals it,
+        // while only the graphics queue signals the global fence. A timeline fence with two unordered producers
+        // can be signaled out of order, which is invalid.
+        m_cuda_to_device_fence = create_fence({.shared = true});
+
+        // Create the semaphores for interop.
         {
             SGL_CU_SCOPE(this);
             m_cuda_semaphore = make_ref<cuda::ExternalSemaphore>(m_global_fence);
+            m_cuda_to_device_semaphore = make_ref<cuda::ExternalSemaphore>(m_cuda_to_device_fence);
         }
 
         m_supports_cuda_interop = true;
@@ -633,8 +639,10 @@ std::exception_ptr Device::shutdown(bool notify_callbacks) noexcept
     m_blitter.reset();
     m_debug_printer.reset();
 
-    // The semaphore refers to the fence, and its destructor manages its CUDA context.
+    // The semaphores refer to the fences, and their destructors manage their CUDA context.
+    m_cuda_to_device_semaphore.reset();
     m_cuda_semaphore.reset();
+    m_cuda_to_device_fence.reset();
     m_global_fence.reset();
 
     // Cached reflection layouts can own shader objects strongly; break those cycles before releasing Slang state.
@@ -1278,18 +1286,19 @@ TimestampCalibration Device::get_timestamp_calibration(CommandQueueType queue) c
 
 void Device::sync_to_cuda(void* cuda_stream)
 {
-    // Signal fence from CUDA, wait for it on graphics queue.
+    // Signal the CUDA -> device fence from CUDA, wait for it on graphics queue.
+    // This uses a separate fence from the global fence, so the graphics queue stays the global fence's only producer.
     if (m_supports_cuda_interop) {
         SGL_CU_SCOPE(this);
 
         // Increment fence signal.
-        uint64_t signal_value = m_global_fence->update_signaled_value();
+        uint64_t signal_value = m_cuda_to_device_fence->update_signaled_value();
 
         // Signal it from CUDA.
-        m_cuda_semaphore->signal(signal_value, CUstream(cuda_stream));
+        m_cuda_to_device_semaphore->signal(signal_value, CUstream(cuda_stream));
 
         // Wait for it on device.
-        rhi::IFence* fences[] = {m_global_fence->rhi_fence()};
+        rhi::IFence* fences[] = {m_cuda_to_device_fence->rhi_fence()};
         uint64_t fence_values[] = {signal_value};
         rhi::SubmitDesc submit_desc{
             .waitFences = fences,

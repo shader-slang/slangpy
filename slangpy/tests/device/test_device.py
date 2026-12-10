@@ -71,6 +71,64 @@ def test_create_device_with_cuda_interop(
         device.close()
 
 
+def create_cuda_interop_device(device_type: spy.DeviceType) -> spy.Device:
+    if device_type == spy.DeviceType.cuda:
+        pytest.skip("CUDA interop applies to graphics devices")
+    if device_type == spy.DeviceType.metal:
+        pytest.skip("CUDA interop is not supported on Metal")
+    if not spy.Device.enumerate_adapters(type=spy.DeviceType.cuda):
+        pytest.skip("No CUDA device available")
+    device = spy.Device(type=device_type, enable_cuda_interop=True, label="cuda-interop")
+    assert device.supports_cuda_interop
+    return device
+
+
+def submit_clear(device: spy.Device, buffer: spy.Buffer) -> int:
+    encoder = device.create_command_encoder()
+    encoder.clear_buffer(buffer)
+    return device.submit_command_buffer(encoder.finish())
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_cuda_interop_submit_then_sync_to_cuda(device_type: spy.DeviceType) -> None:
+    """A submit followed by sync_to_cuda must leave the device usable (issue #1313)."""
+    device = create_cuda_interop_device(device_type)
+    try:
+        buffer = device.create_buffer(size=16, usage=spy.BufferUsage.unordered_access)
+        submit_clear(device, buffer)
+        device.sync_to_cuda()
+        device.wait_for_idle()
+
+        data = np.arange(16, dtype=np.uint32)
+        check = device.create_buffer(data=data, usage=spy.BufferUsage.shader_resource)
+        assert np.array_equal(check.to_numpy().view(np.uint32), data)
+    finally:
+        device.close()
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_cuda_interop_submit_ids(device_type: spy.DeviceType) -> None:
+    """sync_to_cuda must not advance the submit IDs used by is_submit_finished and wait_for_submit."""
+    device = create_cuda_interop_device(device_type)
+    try:
+        buffer = device.create_buffer(size=16, usage=spy.BufferUsage.unordered_access)
+        id0 = submit_clear(device, buffer)
+        device.sync_to_device()
+        device.sync_to_cuda()
+        id1 = submit_clear(device, buffer)
+
+        # sync_to_device signals the global fence once from the graphics queue, sync_to_cuda does not signal it.
+        assert id1 == id0 + 2
+
+        device.wait_for_submit(id0)
+        assert device.is_submit_finished(id0)
+        device.wait_for_submit(id1)
+        assert device.is_submit_finished(id1)
+        assert not device.is_submit_finished(id1 + 1)
+    finally:
+        device.close()
+
+
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_device_constructor_invalid_profile(device_type: spy.DeviceType) -> None:
     device = spy.Device(type=device_type)
