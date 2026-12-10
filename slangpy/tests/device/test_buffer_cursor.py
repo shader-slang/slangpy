@@ -242,15 +242,6 @@ TESTS = [
 ]
 
 
-# Filter out bool1 tests for Metal backend, as it is not handled correct. See issue:
-# https://github.com/shader-slang/slangpy/issues/274
-def get_tests(device_type: spy.DeviceType):
-    if device_type != spy.DeviceType.metal:
-        return TESTS
-    tests = [x for x in TESTS if "bool1" not in x[0]]
-    return tests
-
-
 def variable_decls(tests: list[Any]):
     return "".join([f"    {t[1]} {t[0]};\n" for t in tests])
 
@@ -390,7 +381,7 @@ StructuredBuffer<TestType> buffer;
 def test_cursor_read_write(device_type: spy.DeviceType, seed: int):
 
     # Randomize the order of the tests
-    tests = get_tests(device_type).copy()
+    tests = TESTS.copy()
     random.seed(seed)
     random.shuffle(tests)
 
@@ -422,7 +413,7 @@ def test_cursor_read_write(device_type: spy.DeviceType, seed: int):
 def test_cursor_read_write_reinterpret(device_type: spy.DeviceType, seed: int):
 
     # Randomize the order of the tests
-    tests = get_tests(device_type).copy()
+    tests = TESTS.copy()
     random.seed(seed)
     random.shuffle(tests)
 
@@ -475,7 +466,7 @@ def test_cursor_read_write_reinterpret(device_type: spy.DeviceType, seed: int):
 def test_fill_from_kernel(device_type: spy.DeviceType, seed: int):
 
     # Randomize the order of the tests
-    tests = get_tests(device_type).copy()
+    tests = TESTS.copy()
     random.seed(seed)
     random.shuffle(tests)
 
@@ -510,7 +501,7 @@ def test_fill_from_kernel(device_type: spy.DeviceType, seed: int):
 def test_wrap_buffer(device_type: spy.DeviceType, seed: int):
 
     # Randomize the order of the tests
-    tests = get_tests(device_type).copy()
+    tests = TESTS.copy()
     random.seed(seed)
     random.shuffle(tests)
 
@@ -555,7 +546,7 @@ def test_wrap_buffer(device_type: spy.DeviceType, seed: int):
 def test_cursor_lifetime(device_type: spy.DeviceType):
 
     # Create the module and buffer layout
-    (kernel, resource_type_layout) = make_fill_in_module(device_type, get_tests(device_type))
+    (kernel, resource_type_layout) = make_fill_in_module(device_type, TESTS)
 
     # Create a buffer cursor with its own data
     cursor = spy.BufferCursor(device_type, resource_type_layout.element_type_layout, 1)
@@ -626,7 +617,7 @@ def test_marshaled_object_self_returning_get_this(device_type: spy.DeviceType):
 def test_apply_changes(device_type: spy.DeviceType, seed: int):
 
     # Randomize the order of the tests
-    tests = get_tests(device_type).copy()
+    tests = TESTS.copy()
     random.seed(seed)
     random.shuffle(tests)
 
