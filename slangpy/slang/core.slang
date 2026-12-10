@@ -3,7 +3,6 @@ implementing slangpy;
 
 public struct ContextND<let N: int>
 {
-    // Workaround for slang bug #6039
     public uint3 thread_id;
     public int[N] call_id;
 
@@ -94,11 +93,6 @@ public struct ImplicitCast<N>
 
 public struct NoneType
 {
-    // TODO: This is a workaround for slang issue
-    // https://github.com/shader-slang/slang/issues/8125
-#ifdef __TARGET_CUDA__
-    int dummy;
-#endif
     public void __slangpy_load<T, let N : int>(ContextND<N> context, out T value) { value = T();}
     public void __slangpy_store<T, let N : int>(ContextND<N> context, in T value) {};
 }
@@ -449,9 +443,6 @@ public struct StridedLayout<let D : int>
 }
 
 
-// #pragma warning(push)
-// #pragma warning(disable: 30856)
-
 namespace impl
 {
     // Utility interface to check if a python type is safe to replace by the target
@@ -510,5 +501,3 @@ namespace impl
     // If it succeeds, the interface requirements are satisfied.
     struct AllowedConversionWitness<From, To : IConvertibleFrom<From>> { }
 }
-
-// #pragma warning(pop)

@@ -63,6 +63,8 @@ TEST_VARS = {
     # bool
     "u_bool_false": Var(kind="scalar", type="bool", value=False),
     "u_bool_true": Var(kind="scalar", type="bool", value=True),
+    # bool1
+    "u_bool1": Var(kind="vector", type="bool", value=[True]),
     # bool2
     "u_bool2": Var(kind="vector", type="bool", value=[False, True]),
     # bool3
