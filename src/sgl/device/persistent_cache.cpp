@@ -20,10 +20,9 @@ namespace sgl {
 static std::vector<uint8_t> copy_blob(ISlangBlob* blob)
 {
     SGL_CHECK(blob, "Cannot copy a null cache blob.");
-    std::vector<uint8_t> result(blob->getBufferSize());
-    if (!result.empty())
-        std::memcpy(result.data(), blob->getBufferPointer(), result.size());
-    return result;
+    // Range construction copies directly without zero-filling first.
+    const uint8_t* data = static_cast<const uint8_t*>(blob->getBufferPointer());
+    return std::vector<uint8_t>(data, data + blob->getBufferSize());
 }
 
 PersistentCache::PersistentCache(const std::filesystem::path& path, size_t max_size, ref<CacheWriter> cache_writer)
