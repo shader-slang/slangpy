@@ -304,7 +304,8 @@ target_compile_options(sgl
 if(SGL_ENABLE_COVERAGE)
     find_program(GCOV_PATH gcov)
     if(GCOV_PATH)
-        target_compile_options(sgl PUBLIC $<$<CXX_COMPILER_ID:GNU>:--coverage -fprofile-abs-path>)
+        # Atomic counter updates avoid racy (negative) hit counts from multithreaded code.
+        target_compile_options(sgl PUBLIC $<$<CXX_COMPILER_ID:GNU>:--coverage -fprofile-abs-path -fprofile-update=atomic>)
         target_link_options(sgl PUBLIC $<$<CXX_COMPILER_ID:GNU>:--coverage>)
         target_link_libraries(sgl PUBLIC $<$<CXX_COMPILER_ID:GNU>:gcov>)
     else()

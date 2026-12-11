@@ -337,6 +337,29 @@ def coverage_report(args: Any):
     )
 
 
+def clean_stale_pip_dirs(args: Any):
+    """
+    Remove leftover "~*" directories from site-packages.
+
+    When pip cannot delete files of an uninstalled package (e.g. a locked .pyd on Windows), it
+    leaves behind a directory with the first character replaced by "~". On persistent runners
+    these accumulate and make every pip invocation print "Ignoring invalid distribution" warnings.
+    """
+    import shutil
+    import sysconfig
+
+    for key in ("purelib", "platlib"):
+        site_dir = Path(sysconfig.get_paths()[key])
+        if not site_dir.is_dir():
+            continue
+        for entry in site_dir.glob("~*"):
+            print(f"Removing stale pip directory: {entry}")
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+
+
 def install_slangpy_torch(args: Any):
     """Install the slangpy-torch extension from source."""
     slangpy_torch_dir = PROJECT_DIR / "src" / "slangpy_torch"
@@ -433,6 +456,10 @@ def main():
 
     parser_coverage_report = commands.add_parser("coverage-report", help="generate coverage report")
 
+    parser_clean_stale_pip_dirs = commands.add_parser(
+        "clean-stale-pip-dirs", help="remove leftover ~* directories from site-packages"
+    )
+
     parser_install_slangpy_torch = commands.add_parser(
         "install-slangpy-torch", help="install slangpy-torch extension"
     )
@@ -500,6 +527,7 @@ def main():
         "test-examples": test_examples,
         "benchmark-python": benchmark_python,
         "coverage-report": coverage_report,
+        "clean-stale-pip-dirs": clean_stale_pip_dirs,
         "install-slangpy-torch": install_slangpy_torch,
     }[args.command](args)
 
