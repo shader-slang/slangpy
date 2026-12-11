@@ -3226,7 +3226,14 @@ static const char *mkd_doc_sgl_DeviceDesc_enable_rhi_validation = R"doc(Enable R
 
 static const char *mkd_doc_sgl_DeviceDesc_existing_device_handles =
 R"doc(Native device handles for initializing with externally created device.
-Currenlty only used for CUDA interoperability.)doc";
+For D3D12, the first handle is the ID3D12Device. For Vulkan, the
+handles are the VkInstance, VkPhysicalDevice and VkDevice. Importing a
+VkDevice is not supported, so leave the third handle empty: a new
+VkDevice is then created on the given instance and physical device.
+Its resources cannot be used by other VkDevices. For CUDA, the handles
+are a CUdevice and/or CUcontext. When using CUDA interop on a non-CUDA
+device, a CUdevice or CUcontext handle selects the CUDA device or
+context to use for interop.)doc";
 
 static const char *mkd_doc_sgl_DeviceDesc_label = R"doc(Debug label)doc";
 

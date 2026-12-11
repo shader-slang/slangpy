@@ -16,6 +16,31 @@ def test_enumerate_adapters(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_create_device_with_adapter_luid(device_type: spy.DeviceType):
+    adapters = spy.Device.enumerate_adapters(type=device_type)
+    assert len(adapters) > 0
+
+    luids = [tuple(adapter.luid) for adapter in adapters]
+    for adapter in adapters:
+        # Adapters can only be distinguished by LUID if it is unique.
+        if luids.count(tuple(adapter.luid)) > 1:
+            continue
+        device = spy.Device(
+            type=device_type,
+            adapter_luid=adapter.luid,
+            label=f"adapter-luid-{device_type.name}",
+        )
+        assert device.info.adapter_name == adapter.name
+        device.close()
+
+    # An unknown LUID fails device creation.
+    unknown_luid = [0xFF] * 16
+    if tuple(unknown_luid) not in luids:
+        with pytest.raises(RuntimeError, match="adapter LUID"):
+            spy.Device(type=device_type, adapter_luid=unknown_luid)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_create_device(device_type: spy.DeviceType):
     device = helpers.get_device(device_type)
 
@@ -413,33 +438,46 @@ def test_device_import(device_type: spy.DeviceType):
         label=f"deviceimport-{device_type.name}-1",
     )
 
-    # Create another device sharing the same handles
+    # Importing a VkDevice requires the VkDeviceCreateInfo it was created with, which
+    # is not available here. For Vulkan, only share the VkInstance and VkPhysicalDevice,
+    # which creates a new VkDevice on the same instance and physical device.
+    d1handles = device1.native_handles
+    import_device = device_type != spy.DeviceType.vulkan
+    existing_handles = list(d1handles)
+    if not import_device:
+        existing_handles[2] = spy.NativeHandle()
+
+    # Create another device sharing the handles
     device2 = spy.Device(
         type=device_type,
         enable_debug_layers=True,
         compiler_options={
             "debug_info": spy.SlangDebugInfoLevel.standard,
         },
-        existing_device_handles=device1.native_handles,
+        existing_device_handles=existing_handles,
         label=f"deviceimport-{device_type.name}-2",
     )
 
     # Verify handles match
-    d1handles = device1.native_handles
     d2handles = device2.native_handles
     assert d1handles[0].type == d2handles[0].type
     assert d1handles[0].value == d2handles[0].value
     assert d1handles[1].type == d2handles[1].type
     assert d1handles[1].value == d2handles[1].value
     assert d1handles[2].type == d2handles[2].type
-    assert d1handles[2].value == d2handles[2].value
+    if import_device:
+        assert d1handles[2].value == d2handles[2].value
+    else:
+        assert d1handles[2].value != d2handles[2].value
 
-    # In theory this little test verifies device2 can use the memory
-    # allocated by device1, but it seems to work well even when not
-    # sharing handles, presumably due to singletons at the driver level.
+    # Run a copy kernel on device2. When the device is imported, device2 wraps the
+    # same native device as device1, so it can use a buffer allocated by device1.
+    # Objects of separate VkDevices cannot be shared, so for Vulkan the source
+    # buffer is allocated on device2.
     buffer_size = 4 * 1024 * 1024
     data = (np.random.rand(buffer_size) * 255).astype(np.uint8)
-    src_buffer = device1.create_buffer(
+    src_device = device1 if import_device else device2
+    src_buffer = src_device.create_buffer(
         usage=spy.BufferUsage.unordered_access | spy.BufferUsage.shader_resource,
         size=buffer_size,
         data=data,

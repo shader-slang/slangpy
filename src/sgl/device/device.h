@@ -187,8 +187,14 @@ struct DeviceDesc {
     /// Maximum size of the persistent cache used to cache both shaders and pipelines.
     uint64_t shader_cache_size{128 * 1024 * 1024};
 
-    /// Native device handles for initializing with externally created device. Currenlty
-    /// only used for CUDA interoperability.
+    /// Native device handles for initializing with externally created device.
+    /// For D3D12, the first handle is the ID3D12Device.
+    /// For Vulkan, the handles are the VkInstance, VkPhysicalDevice and VkDevice. Importing a
+    /// VkDevice is not supported, so leave the third handle empty: a new VkDevice is then created
+    /// on the given instance and physical device. Its resources cannot be used by other VkDevices.
+    /// For CUDA, the handles are a CUdevice and/or CUcontext.
+    /// When using CUDA interop on a non-CUDA device, a CUdevice or CUcontext handle selects the
+    /// CUDA device or context to use for interop.
     std::array<NativeHandle, 3> existing_device_handles;
 
     /// Additional Vulkan instance extensions to enable when SGL creates the Vulkan instance.
