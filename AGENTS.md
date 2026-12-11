@@ -82,11 +82,14 @@ Available presets: `windows-msvc`, `windows-arm64-msvc`, `linux-gcc`, `macos-arm
 
 ```bash
 pytest slangpy/tests -v                        # All Python tests
+pytest slangpy/tests -n auto --maxprocesses=4  # All Python tests in parallel (matches CI)
 pytest samples/tests -vra                      # Example tests
 python tools/ci.py unit-test-cpp               # C++ unit tests
 pytest slangpy/tests/slangpy_tests/test_X.py -v          # Specific file
 pytest slangpy/tests/slangpy_tests/test_X.py::test_fn -v # Specific function
 ```
+
+Don't use `-n auto` without `--maxprocesses=4`: it starts one worker per CPU core, each creating its own GPU devices, and exhausts GPU resources. That shows up as hundreds of spurious failures and crashed workers.
 
 Debug generated shaders (PowerShell):
 ```bash
