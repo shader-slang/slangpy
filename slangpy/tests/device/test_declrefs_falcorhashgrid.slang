@@ -72,11 +72,8 @@ struct OptimizerHashGrid<let C : uint, let L : uint, let P : uint> {
     [BackwardDerivativeOf(getParam)]
     void bwd_getParam(uint level, uint channel, uint2 texel, float d_out)
     {
-#ifdef FALCOR_D3D12
-        // TODO: Update to use Slang overload when https://github.com/shader-slang/slang/issues/2926 is fixed.
         let idx = getTexIdx(level, channel);
-        NvInterlockedAddFp32(derivatives[idx], texel, d_out);
-#endif
+        InterlockedAdd(derivatives[idx][texel], d_out);
     }
 
     void getOptimizerState(uint level, uint channel, uint2 texel, out float p, out float d, out float2 m)

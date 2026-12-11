@@ -150,7 +150,6 @@ float trainMaterial<
         assert func is not None
         func(encoder, decoder)
     else:
-        pytest.skip("Fails due to https://github.com/shader-slang/slang/issues/6463")
         module.trainMaterial(encoder, decoder)
 
 
