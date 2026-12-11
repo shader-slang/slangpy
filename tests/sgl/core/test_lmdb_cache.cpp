@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// GCC 13 has a false positive -Wstringop-overread warning when using std::map with
+// std::vector keys in release mode. The compiler loses track of vector size constraints
+// during aggressive inlining. See: https://gcc.gnu.org/bugzilla/show_bug.cgi?id=106199
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wstringop-overread"
+#endif
+
 #include "testing.h"
 #include "sgl/core/lmdb_cache.h"
 #include "sgl/core/platform.h"
@@ -12,14 +20,6 @@
 #include <chrono>
 #include <thread>
 #include <mutex>
-
-// GCC 13 has a false positive -Wstringop-overread warning when using std::map with
-// std::vector keys in release mode. The compiler loses track of vector size constraints
-// during aggressive inlining. See: https://gcc.gnu.org/bugzilla/show_bug.cgi?id=106199
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wstringop-overread"
-#endif
 
 #define PRINT_DIAGNOSTICS 0
 

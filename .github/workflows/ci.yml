@@ -155,6 +155,7 @@ jobs:
       # Setup Python environment.
       - name: Setup Python environment
         run: |
+          python tools/ci.py clean-stale-pip-dirs
           python -m pip install -r requirements-dev.txt
           python -m pip install -r samples/requirements.txt
           python -m pip install pytest-github-actions-annotate-failures
