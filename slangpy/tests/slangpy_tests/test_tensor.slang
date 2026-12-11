@@ -269,7 +269,7 @@ float[5] matrix_vector_interfaces(ITensor<float, 2> weights, ITensor<float, 1> b
     float[5] result;
     for (int r = 0; r < 5; ++r)
     {
-        float y = biases.load(r); // Workaround for slang bug #5921: Have to avoid [] operator, or derivatives vanish
+        float y = biases[r];
         for (int c = 0; c < 8; ++c)
             y += weights.load(r, c) * x[c];
 
@@ -284,7 +284,7 @@ float[5] matrix_vector_interfaces_diff(IDiffTensor<float, 2> weights, IDiffTenso
     float[5] result;
     for (int r = 0; r < 5; ++r)
     {
-        float y = biases.load(r); // Workaround for slang bug #5921: Have to avoid [] operator, or derivatives vanish
+        float y = biases[r];
         for (int c = 0; c < 8; ++c)
             y += weights.load(r, c) * x[c];
 
