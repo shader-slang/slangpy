@@ -125,9 +125,8 @@ static void ensure_app_activation()
     }
     // Use accessory policy to avoid creating a full dock menu for library usage.
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    [NSApp activateIgnoringOtherApps:YES];
-    NSRunningApplication* app = [NSRunningApplication currentApplication];
-    [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+    // activateIgnoringOtherApps: is deprecated in macOS 14; -activate is its replacement.
+    [NSApp activate];
 }
 
 std::optional<std::filesystem::path> open_file_dialog(std::span<const FileDialogFilter> filters)
