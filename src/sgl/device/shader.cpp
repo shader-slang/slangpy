@@ -623,15 +623,6 @@ void SlangSession::create_session(SlangSessionBuild& build)
             session_options.add(slang::CompilerOptionName::DownstreamArgs, downstream_compiler, arg);
     }
 
-    // Set downstream argument for DXC include path (contains dx/linalg.h).
-    // Slang emits `#include "dx/linalg.h"` for Shader Model 6.10 cooperative vectors and matrices, which DXC does not
-    // resolve to its built-in copy of the header.
-    // TODO: Remove once Slang emits `#include <dx/linalg.h>`: https://github.com/shader-slang/slang/issues/14894
-    if (device_type == DeviceType::d3d12) {
-        auto dxc_include_path = platform::runtime_directory() / "shaders" / "dxc";
-        session_options.add(slang::CompilerOptionName::DownstreamArgs, "dxc", "-I" + dxc_include_path.string());
-    }
-
     // Set downstream argument for optix include path.
     if (device_type == DeviceType::cuda) {
         uint32_t optix_version = m_device->info().optix_version;
