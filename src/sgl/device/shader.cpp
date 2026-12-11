@@ -588,14 +588,6 @@ void SlangSession::create_session(SlangSessionBuild& build)
     // TODO: Globally disable warning E30051.
     // This is a workaround for an issue in the Slang compiler:
     session_options.add(slang::CompilerOptionName::DisableWarning, std::string_view("30051"));
-    // TODO: Globally disable warning E31106.
-    // warning[E31106]: Parameter group type includes some members with types which cannot be included in the same
-    // binding. These types will be moved into another parameter binding slot.
-    session_options.add(slang::CompilerOptionName::DisableWarning, std::string_view("31106"));
-    // TODO: Globally disable warning E31107.
-    // warning[E31107]: This member cannot be included in the same binding as some other parts of this struct, and will
-    // be moved into another parameter binding slot.
-    session_options.add(slang::CompilerOptionName::DisableWarning, std::string_view("31107"));
 
     // Set warnings.
     for (const auto& warning : options.enable_warnings)
