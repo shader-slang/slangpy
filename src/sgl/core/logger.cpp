@@ -79,13 +79,29 @@ void ConsoleLoggerOutput::write(LogLevel level, const std::string_view module, c
 
     std::string_view level_str = s_level_str[static_cast<int>(level)];
 
+    // string_view is not guaranteed to be NUL-terminated, so pass explicit lengths with %.*s.
+    const int msg_len = static_cast<int>(msg.size());
+    const int level_len = static_cast<int>(level_str.size());
+    const int module_len = static_cast<int>(module.size());
+
     if (level == LogLevel::none) {
-        __android_log_print(priority, "slangpy", "%s", msg.data());
+        __android_log_print(priority, "slangpy", "%.*s", msg_len, msg.data());
     } else {
-        if (module.empty())
-            __android_log_print(priority, "slangpy", "[%s] %s", level_str.data(), msg.data());
-        else
-            __android_log_print(priority, "slangpy", "[%s] (%s) %s", level_str.data(), module.data(), msg.data());
+        if (module.empty()) {
+            __android_log_print(priority, "slangpy", "[%.*s] %.*s", level_len, level_str.data(), msg_len, msg.data());
+        } else {
+            __android_log_print(
+                priority,
+                "slangpy",
+                "[%.*s] (%.*s) %.*s",
+                level_len,
+                level_str.data(),
+                module_len,
+                module.data(),
+                msg_len,
+                msg.data()
+            );
+        }
     }
 #else
     // Non-Android platforms: use stdout/stderr

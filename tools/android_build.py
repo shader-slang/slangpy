@@ -41,10 +41,12 @@ def _run_command(
     *,
     cwd: Path | None = None,
     capture_output: bool = False,
+    env: dict[str, str] | None = None,
 ) -> str:
     result = subprocess.run(
         cmd,
         cwd=cwd,
+        env=env,
         check=True,
         capture_output=capture_output,
         text=capture_output,
@@ -183,6 +185,46 @@ def prepare() -> None:
     print(f"{LOG_PREFIX} Host slang generators installed to {generators_prefix}")
 
 
+def _resolve_ndk_root() -> Path:
+    """
+    Resolve the NDK root selected by cibuildwheel.
+
+    cibuildwheel exposes the NDK through the compiler path in CC
+    (<ndk>/toolchains/llvm/prebuilt/<host>/bin/<triplet><api>-clang), but does
+    not export ANDROID_NDK_HOME, which Slang's Android CMake preset requires.
+    """
+    cc = os.environ.get("CC", "").strip()
+    if not cc:
+        raise RuntimeError(
+            "CC is not set. build_slang must run inside the cibuildwheel Android "
+            "build environment (before-build)."
+        )
+    cc_path = Path(cc)
+    if (
+        len(cc_path.parents) < 6
+        or cc_path.parents[0].name != "bin"
+        or cc_path.parents[2].name != "prebuilt"
+        or cc_path.parents[3].name != "llvm"
+        or cc_path.parents[4].name != "toolchains"
+    ):
+        raise RuntimeError(
+            f"CC does not point into an NDK LLVM toolchain "
+            f"(<ndk>/toolchains/llvm/prebuilt/<host>/bin/...): {cc}"
+        )
+    ndk_root = cc_path.parents[5].resolve()
+    toolchain_file = ndk_root / "build" / "cmake" / "android.toolchain.cmake"
+    if not toolchain_file.is_file():
+        raise RuntimeError(f"NDK CMake toolchain file not found: {toolchain_file}")
+
+    ndk_home = os.environ.get("ANDROID_NDK_HOME", "").strip()
+    if ndk_home and Path(ndk_home).resolve() != ndk_root:
+        raise RuntimeError(
+            f"ANDROID_NDK_HOME ({ndk_home}) does not match the NDK selected by "
+            f"cibuildwheel ({ndk_root}). Unset ANDROID_NDK_HOME or make them match."
+        )
+    return ndk_root
+
+
 def build_slang() -> None:
     slang_root = _resolve_slang_root()
     if not slang_root.exists():
@@ -203,6 +245,12 @@ def build_slang() -> None:
     if not generators_path.exists():
         raise RuntimeError(f"Slang generators are missing: {generators_path}. Run prepare first.")
 
+    # Slang's android-arm64 preset reads the toolchain from $ANDROID_NDK_HOME.
+    ndk_root = _resolve_ndk_root()
+    slang_env = os.environ.copy()
+    slang_env["ANDROID_NDK_HOME"] = str(ndk_root)
+    print(f"{LOG_PREFIX} Using NDK selected by cibuildwheel: {ndk_root}")
+
     print(f"{LOG_PREFIX} Building Android slang target: arm64-v8a in {build_root}")
     _run_command(
         [
@@ -214,10 +262,12 @@ def build_slang() -> None:
             "-DSLANG_ENABLE_SPLIT_DEBUG_INFO=OFF",
         ],
         cwd=slang_root,
+        env=slang_env,
     )
     _run_command(
         ["cmake", "--build", "--preset", f"{ANDROID_PRESET}-{build_preset_suffix}"],
         cwd=slang_root,
+        env=slang_env,
     )
     print(
         f"{LOG_PREFIX} Android slang build complete: " f"{slang_root} (arm64-v8a, {cmake_config})"
