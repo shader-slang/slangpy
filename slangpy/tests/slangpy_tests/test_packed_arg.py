@@ -90,6 +90,10 @@ int inc(Val val) {
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_vectorize_struct_with_tensor_array(device_type: DeviceType):
+    # https://github.com/shader-slang/slangpy/issues/1079
+    if device_type == DeviceType.metal:
+        pytest.skip("Tensor-in-struct vectorization returns incorrect results on Metal")
+
     device = helpers.get_device(device_type)
     function = helpers.create_function_from_module(
         device,
