@@ -16,6 +16,31 @@ def test_enumerate_adapters(device_type: spy.DeviceType):
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_create_device_with_adapter_luid(device_type: spy.DeviceType):
+    adapters = spy.Device.enumerate_adapters(type=device_type)
+    assert len(adapters) > 0
+
+    luids = [tuple(adapter.luid) for adapter in adapters]
+    for adapter in adapters:
+        # Adapters can only be distinguished by LUID if it is unique.
+        if luids.count(tuple(adapter.luid)) > 1:
+            continue
+        device = spy.Device(
+            type=device_type,
+            adapter_luid=adapter.luid,
+            label=f"adapter-luid-{device_type.name}",
+        )
+        assert device.info.adapter_name == adapter.name
+        device.close()
+
+    # An unknown LUID fails device creation.
+    unknown_luid = [0xFF] * 16
+    if tuple(unknown_luid) not in luids:
+        with pytest.raises(RuntimeError, match="adapter LUID"):
+            spy.Device(type=device_type, adapter_luid=unknown_luid)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_create_device(device_type: spy.DeviceType):
     device = helpers.get_device(device_type)
 

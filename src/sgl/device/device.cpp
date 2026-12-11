@@ -279,6 +279,22 @@ void Device::init()
         }
     }
 
+    // Select adapter by LUID.
+    rhi::IAdapter* rhi_adapter = nullptr;
+    if (m_desc.adapter_luid) {
+        for (uint32_t i = 0;; ++i) {
+            rhi::IAdapter* adapter = rhi::getRHI()->getAdapter(static_cast<rhi::DeviceType>(m_desc.type), i);
+            if (!adapter)
+                break;
+            if (from_rhi(adapter->getInfo().luid) == *m_desc.adapter_luid) {
+                rhi_adapter = adapter;
+                break;
+            }
+        }
+        if (!rhi_adapter)
+            SGL_THROW("No {} adapter found with the requested adapter LUID.", m_desc.type);
+    }
+
     // Setup extensions.
     rhi::D3D12DeviceExtendedDesc d3d12_extended_desc{
         .structType = rhi::StructType::D3D12DeviceExtendedDesc,
@@ -323,8 +339,7 @@ void Device::init()
             m_desc.existing_device_handles[1].to_rhi(),
             m_desc.existing_device_handles[2].to_rhi(),
         },
-        .adapterLUID
-        = m_desc.adapter_luid ? reinterpret_cast<const rhi::AdapterLUID*>(m_desc.adapter_luid->data()) : nullptr,
+        .adapter = rhi_adapter,
         .slang{
             .slangGlobalSessionProvider = &global_session_creator,
         },
@@ -1440,17 +1455,20 @@ std::vector<AdapterInfo> Device::enumerate_adapters(DeviceType type)
 #endif
     }
 
-    rhi::AdapterList rhi_adapters = rhi::getRHI()->getAdapters(static_cast<rhi::DeviceType>(type));
-
-    std::vector<AdapterInfo> adapters(rhi_adapters.getCount());
-    for (size_t i = 0; i < adapters.size(); ++i) {
-        const auto& rhi_adapter = rhi_adapters.getAdapters()[i];
-        adapters[i] = AdapterInfo{
-            .name = rhi_adapter.name,
-            .vendor_id = rhi_adapter.vendorID,
-            .device_id = rhi_adapter.deviceID,
-            .luid = from_rhi(rhi_adapter.luid),
-        };
+    std::vector<AdapterInfo> adapters;
+    for (uint32_t i = 0;; ++i) {
+        rhi::IAdapter* rhi_adapter = rhi::getRHI()->getAdapter(static_cast<rhi::DeviceType>(type), i);
+        if (!rhi_adapter)
+            break;
+        const rhi::AdapterInfo& rhi_info = rhi_adapter->getInfo();
+        adapters.push_back(
+            AdapterInfo{
+                .name = rhi_info.name,
+                .vendor_id = rhi_info.vendorID,
+                .device_id = rhi_info.deviceID,
+                .luid = from_rhi(rhi_info.luid),
+            }
+        );
     }
 
     return adapters;
