@@ -285,12 +285,7 @@ struct DebugPrinter : IPrintOutput {
 
         // Store the message header.
         buffer.Store(offset, size);
-#ifdef __TARGET_METAL__
-        // Workaround for Slang issue https://github.com/shader-slang/slang/issues/7534
-        buffer.Store(offset + 4, uint(getStringHash(fmt)));
-#else
         buffer.Store(offset + 4, getStringHash(fmt));
-#endif
         buffer.Store(offset + 8, arg_count);
         offset += 12;
         return true;
