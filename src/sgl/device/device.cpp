@@ -1463,6 +1463,8 @@ std::vector<AdapterInfo> Device::enumerate_adapters(DeviceType type)
         const rhi::AdapterInfo& rhi_info = rhi_adapter->getInfo();
         adapters.push_back(
             AdapterInfo{
+                .device_type = static_cast<DeviceType>(rhi_info.deviceType),
+                .adapter_type = static_cast<AdapterType>(rhi_info.adapterType),
                 .name = rhi_info.name,
                 .vendor_id = rhi_info.vendorID,
                 .device_id = rhi_info.deviceID,

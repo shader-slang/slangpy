@@ -22,6 +22,8 @@ def test_create_device_with_adapter_luid(device_type: spy.DeviceType):
 
     luids = [tuple(adapter.luid) for adapter in adapters]
     for adapter in adapters:
+        assert adapter.device_type == device_type
+        assert isinstance(adapter.adapter_type, spy.AdapterType)
         # Adapters can only be distinguished by LUID if it is unique.
         if luids.count(tuple(adapter.luid)) > 1:
             continue

@@ -366,9 +366,13 @@ static const char *mkd_doc_sgl_AccelerationStructure_write_to_cursor = R"doc(Bin
 
 static const char *mkd_doc_sgl_AdapterInfo = R"doc()doc";
 
+static const char *mkd_doc_sgl_AdapterInfo_adapter_type = R"doc(Type of the adapter (e.g. discrete, integrated, software).)doc";
+
 static const char *mkd_doc_sgl_AdapterInfo_device_id =
 R"doc(Unique identifier for the physical device among devices from the
 vendor (only available for D3D12 and Vulkan).)doc";
+
+static const char *mkd_doc_sgl_AdapterInfo_device_type = R"doc(Device type of the adapter.)doc";
 
 static const char *mkd_doc_sgl_AdapterInfo_luid = R"doc(Logically unique identifier of the adapter.)doc";
 
@@ -379,6 +383,18 @@ static const char *mkd_doc_sgl_AdapterInfo_to_string = R"doc()doc";
 static const char *mkd_doc_sgl_AdapterInfo_vendor_id =
 R"doc(Unique identifier for the vendor (only available for D3D12 and
 Vulkan).)doc";
+
+static const char *mkd_doc_sgl_AdapterType = R"doc()doc";
+
+static const char *mkd_doc_sgl_AdapterType_discrete = R"doc()doc";
+
+static const char *mkd_doc_sgl_AdapterType_info = R"doc()doc";
+
+static const char *mkd_doc_sgl_AdapterType_integrated = R"doc()doc";
+
+static const char *mkd_doc_sgl_AdapterType_software = R"doc()doc";
+
+static const char *mkd_doc_sgl_AdapterType_unknown = R"doc()doc";
 
 static const char *mkd_doc_sgl_AnyCursorValue =
 R"doc(Dummy type to represent traits of an arbitrary value type usable by
@@ -1809,6 +1825,38 @@ static const char *mkd_doc_sgl_CallbackList_snapshot = R"doc()doc";
 
 static const char *mkd_doc_sgl_CallbackList_unregister_callback = R"doc()doc";
 
+static const char *mkd_doc_sgl_CaptureLoggerOutput =
+R"doc(Logger output that records messages in memory.
+
+Messages are stored without calling into Python, so this output can be
+attached from Python while a native call that holds the GIL waits for
+worker threads that log. A Python implementation of LoggerOutput needs
+the GIL to run and deadlocks in that situation.)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_CaptureLoggerOutput =
+R"doc(Args:
+    level: Messages below this level are ignored.
+
+)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_level = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_level = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_messages = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_m_mutex = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_take =
+R"doc(Return the messages recorded since the previous call, in the order
+they were logged, and clear them.
+
+)doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_to_string = R"doc()doc";
+
+static const char *mkd_doc_sgl_CaptureLoggerOutput_write = R"doc()doc";
+
 static const char *mkd_doc_sgl_ClusterOperationBlasBuildParams = R"doc()doc";
 
 static const char *mkd_doc_sgl_ClusterOperationBlasBuildParams_max_clas_count = R"doc()doc";
@@ -2465,8 +2513,6 @@ static const char *mkd_doc_sgl_CursorReadWrappers_get_array_or_vector = R"doc()d
 
 static const char *mkd_doc_sgl_CursorReadWrappers_get_data_internal = R"doc()doc";
 
-static const char *mkd_doc_sgl_CursorReadWrappers_get_device_type_internal = R"doc()doc";
-
 static const char *mkd_doc_sgl_CursorReadWrappers_get_matrix = R"doc()doc";
 
 static const char *mkd_doc_sgl_CursorReadWrappers_get_offset_internal = R"doc()doc";
@@ -2500,8 +2546,6 @@ static const char *mkd_doc_sgl_CursorWriteWrappers = R"doc()doc";
 static const char *mkd_doc_sgl_CursorWriteWrappers_CursorWriteWrappers = R"doc()doc";
 
 static const char *mkd_doc_sgl_CursorWriteWrappers_check_bool_conversion = R"doc()doc";
-
-static const char *mkd_doc_sgl_CursorWriteWrappers_get_device_type_internal = R"doc()doc";
 
 static const char *mkd_doc_sgl_CursorWriteWrappers_get_offset_internal = R"doc()doc";
 
@@ -3813,7 +3857,15 @@ static const char *mkd_doc_sgl_Device_m_command_recording_submitted_callbacks = 
 
 static const char *mkd_doc_sgl_Device_m_cuda_device = R"doc()doc";
 
-static const char *mkd_doc_sgl_Device_m_cuda_semaphore = R"doc()doc";
+static const char *mkd_doc_sgl_Device_m_cuda_semaphore =
+R"doc(CUDA import of the global fence. CUDA only waits on it (device ->
+CUDA).)doc";
+
+static const char *mkd_doc_sgl_Device_m_cuda_to_device_fence =
+R"doc(Shared fence signaled only by CUDA and waited on by the graphics queue
+(CUDA -> device).)doc";
+
+static const char *mkd_doc_sgl_Device_m_cuda_to_device_semaphore = R"doc(CUDA import of m_cuda_to_device_fence.)doc";
 
 static const char *mkd_doc_sgl_Device_m_debug_logger = R"doc()doc";
 
@@ -4476,34 +4528,6 @@ Args:
                 the function will block indefinitely.
 
 )doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput =
-R"doc(Logger output that records messages in memory.
-
-Messages are stored without calling into Python, so this output can be
-attached from Python while a native call that holds the GIL waits for
-worker threads that log. A Python implementation of LoggerOutput needs
-the GIL to run and deadlocks in that situation.)doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_CaptureLoggerOutput =
-R"doc(Parameter ``level``:
-    Messages below this level are ignored.)doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_level = R"doc()doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_m_level = R"doc()doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_m_messages = R"doc()doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_m_mutex = R"doc()doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_take =
-R"doc(Return the messages recorded since the previous call, in the order
-they were logged, and clear them.)doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_to_string = R"doc()doc";
-
-static const char *mkd_doc_sgl_CaptureLoggerOutput_write = R"doc()doc";
 
 static const char *mkd_doc_sgl_FileLoggerOutput = R"doc(Logger output that writes to a file.)doc";
 
@@ -11323,15 +11347,9 @@ static const char *mkd_doc_sgl_cuda_ContextScope_ContextScope_2 = R"doc()doc";
 
 static const char *mkd_doc_sgl_cuda_Device = R"doc(Wraps a CUDA device, context and stream.)doc";
 
-static const char *mkd_doc_sgl_cuda_Device_Device =
-R"doc(Constructor. Creates a CUDA device on the same adapter as the sgl
-device.
-
-)doc";
+static const char *mkd_doc_sgl_cuda_Device_Device = R"doc(Constructor.)doc";
 
 static const char *mkd_doc_sgl_cuda_Device_Device_2 = R"doc()doc";
-
-static const char *mkd_doc_sgl_cuda_Device_Device_3 = R"doc()doc";
 
 static const char *mkd_doc_sgl_cuda_Device_RetainedPrimaryContext = R"doc()doc";
 
@@ -11366,6 +11384,13 @@ static const char *mkd_doc_sgl_cuda_Device_m_context = R"doc()doc";
 static const char *mkd_doc_sgl_cuda_Device_m_device = R"doc()doc";
 
 static const char *mkd_doc_sgl_cuda_Device_m_primary_context = R"doc()doc";
+
+static const char *mkd_doc_sgl_cuda_Device_select_device =
+R"doc(Select the CUDA device on the same adapter as the sgl device: by LUID,
+then by name, and finally the first compatible device. Initializes the
+CUDA driver if needed.
+
+)doc";
 
 static const char *mkd_doc_sgl_cuda_ErrorInfo = R"doc()doc";
 
@@ -11993,6 +12018,8 @@ static const char *mkd_doc_sgl_find_enum_info_adl_96 = R"doc()doc";
 static const char *mkd_doc_sgl_find_enum_info_adl_97 = R"doc()doc";
 
 static const char *mkd_doc_sgl_find_enum_info_adl_98 = R"doc()doc";
+
+static const char *mkd_doc_sgl_find_enum_info_adl_99 = R"doc()doc";
 
 static const char *mkd_doc_sgl_flags_to_string_list = R"doc(Convert an flags enum value to a list of strings.)doc";
 
@@ -13982,6 +14009,28 @@ static const char *mkd_doc_sgl_refl_ByteAddressBufferType_ByteAddressBufferType 
 
 static const char *mkd_doc_sgl_refl_ByteAddressBufferType_class_name = R"doc()doc";
 
+static const char *mkd_doc_sgl_refl_CoopVecType = R"doc(Reflection type for cooperative vectors (CoopVec<T, N>).)doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_CoopVecType = R"doc()doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_class_name = R"doc()doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_is_generic = R"doc()doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_m_num_elements = R"doc()doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_num_elements = R"doc(Return the number of elements, or 0 for an unresolved generic size.)doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_scalar_type = R"doc(Return the scalar element type, or null if it is unresolved.)doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_slang_scalar_type =
+R"doc(Return the low-level Slang scalar type id of the elements, or none if
+it is unresolved.
+
+)doc";
+
+static const char *mkd_doc_sgl_refl_CoopVecType_vector_type_name = R"doc()doc";
+
 static const char *mkd_doc_sgl_refl_DiffTensorViewType = R"doc(Reflection type for differentiable CUDA tensor view interop values.)doc";
 
 static const char *mkd_doc_sgl_refl_DiffTensorViewType_DiffTensorViewType = R"doc()doc";
@@ -15578,6 +15627,43 @@ Args:
     max_retries: Maximum number of retries.
 
 )doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread =
+R"doc(Runs a function on a dedicated thread and keeps its result or
+exception. Use this instead of do_async() for long, blocking work
+(driver initialization, I/O) that should not occupy a worker of the
+shared task pool. get() and the destructor wait through the blocking
+wait hook, so the function may need the GIL (for example to log
+through a Python logger output).)doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_BackgroundThread =
+R"doc(Start running `func` on a new thread. The result of `func` must be
+assignable to T.
+
+)doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_BackgroundThread_2 = R"doc()doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_BackgroundThread_3 = R"doc()doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_get =
+R"doc(Wait for the function to finish and return its result. Rethrows the
+exception if the function threw. Must be called from the thread that
+owns this object.
+
+)doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_join = R"doc()doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_m_error = R"doc()doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_m_result = R"doc()doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_m_thread = R"doc()doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_operator_assign = R"doc()doc";
+
+static const char *mkd_doc_sgl_thread_BackgroundThread_operator_assign_2 = R"doc()doc";
 
 static const char *mkd_doc_sgl_thread_TaskGroup = R"doc(Helper class for managing a group of tasks.)doc";
 

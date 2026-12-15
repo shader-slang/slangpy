@@ -320,7 +320,11 @@ NB_NOINLINE void bind_device_descriptors(nb::module_& m)
 {
     using namespace sgl;
 
+    nb::sgl_enum<AdapterType>(m, "AdapterType");
+
     nb::class_<AdapterInfo>(m, "AdapterInfo", D(AdapterInfo))
+        .def_ro("device_type", &AdapterInfo::device_type, D(AdapterInfo, device_type))
+        .def_ro("adapter_type", &AdapterInfo::adapter_type, D(AdapterInfo, adapter_type))
         .def_ro("name", &AdapterInfo::name, D(AdapterInfo, name))
         .def_ro("vendor_id", &AdapterInfo::vendor_id, D(AdapterInfo, vendor_id))
         .def_ro("device_id", &AdapterInfo::device_id, D(AdapterInfo, device_id))

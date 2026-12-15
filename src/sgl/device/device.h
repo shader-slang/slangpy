@@ -37,36 +37,6 @@ namespace sgl {
 class DebugPrinter;
 
 
-struct AdapterInfo {
-    /// Descriptive name of the adapter.
-    std::string name;
-
-    /// Unique identifier for the vendor (only available for D3D12 and Vulkan).
-    uint32_t vendor_id;
-
-    /// Unique identifier for the physical device among devices from the vendor (only available for D3D12 and Vulkan).
-    uint32_t device_id;
-
-    /// Logically unique identifier of the adapter.
-    AdapterLUID luid;
-
-    std::string to_string() const
-    {
-        return fmt::format(
-            "AdapterInfo(\n"
-            "  name = \"{}\",\n"
-            "  vendor_id = 0x{:x},\n"
-            "  device_id = 0x{:x},\n"
-            "  luid = {}\n"
-            ")",
-            name,
-            vendor_id,
-            device_id,
-            luid
-        );
-    }
-};
-
 enum class DeviceType : uint32_t {
     automatic = static_cast<uint32_t>(rhi::DeviceType::Default),
     d3d12 = static_cast<uint32_t>(rhi::DeviceType::D3D12),
@@ -90,6 +60,64 @@ SGL_ENUM_INFO(
     }
 );
 SGL_ENUM_REGISTER(DeviceType);
+
+enum class AdapterType : uint32_t {
+    discrete = static_cast<uint32_t>(rhi::AdapterType::Discrete),
+    integrated = static_cast<uint32_t>(rhi::AdapterType::Integrated),
+    software = static_cast<uint32_t>(rhi::AdapterType::Software),
+    unknown = static_cast<uint32_t>(rhi::AdapterType::Unknown),
+};
+
+SGL_ENUM_INFO(
+    AdapterType,
+    {
+        {AdapterType::discrete, "discrete"},
+        {AdapterType::integrated, "integrated"},
+        {AdapterType::software, "software"},
+        {AdapterType::unknown, "unknown"},
+    }
+);
+SGL_ENUM_REGISTER(AdapterType);
+
+struct AdapterInfo {
+    /// Device type of the adapter.
+    DeviceType device_type;
+
+    /// Type of the adapter (e.g. discrete, integrated, software).
+    AdapterType adapter_type;
+
+    /// Descriptive name of the adapter.
+    std::string name;
+
+    /// Unique identifier for the vendor (only available for D3D12 and Vulkan).
+    uint32_t vendor_id;
+
+    /// Unique identifier for the physical device among devices from the vendor (only available for D3D12 and Vulkan).
+    uint32_t device_id;
+
+    /// Logically unique identifier of the adapter.
+    AdapterLUID luid;
+
+    std::string to_string() const
+    {
+        return fmt::format(
+            "AdapterInfo(\n"
+            "  device_type = {},\n"
+            "  adapter_type = {},\n"
+            "  name = \"{}\",\n"
+            "  vendor_id = 0x{:x},\n"
+            "  device_id = 0x{:x},\n"
+            "  luid = {}\n"
+            ")",
+            device_type,
+            adapter_type,
+            name,
+            vendor_id,
+            device_id,
+            luid
+        );
+    }
+};
 
 enum class PipelineCompilationMode : uint32_t {
     serial = static_cast<uint32_t>(rhi::PipelineCompilationMode::Serial),
