@@ -82,6 +82,7 @@ class Module(BaseModule):
         self.call_data_cache = CallDataCache()
         self.dispatch_data_cache: dict[str, "DispatchData"] = {}
         self.pipeline_cache: dict[str, Pipeline] = {}
+        self.independent_callables: set[Any] = set()
         self.shader_table_cache: dict[str, ShaderTable] = {}
         self.logger: Optional[Logger] = None
 

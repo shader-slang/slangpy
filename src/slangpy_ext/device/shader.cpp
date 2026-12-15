@@ -36,6 +36,7 @@ SGL_DICT_TO_DESC_FIELD(debug_info, SlangDebugInfoLevel)
 SGL_DICT_TO_DESC_FIELD(optimization, SlangOptimizationLevel)
 // TODO(slang-rhi) cannot use SGL_DICT_TO_DESC_FIELD because downstream_args is std::optional<std::vector<std::string>>
 SGL_DICT_TO_DESC_FIELD(downstream_args, std::vector<std::string>)
+SGL_DICT_TO_DESC_FIELD_LIST(independent_callables, ref<SlangEntryPoint>)
 SGL_DICT_TO_DESC_FIELD(dump_intermediates, bool)
 SGL_DICT_TO_DESC_FIELD(dump_intermediates_prefix, std::string)
 SGL_DICT_TO_DESC_END()
@@ -155,6 +156,11 @@ SGL_PY_EXPORT(device_shader)
     nb::implicitly_convertible<nb::dict, SlangCompilerOptions>();
 
     nb::class_<SlangLinkOptions>(m, "SlangLinkOptions", D(SlangLinkOptions))
+        .def_rw(
+            "independent_callables",
+            &SlangLinkOptions::independent_callables,
+            D(SlangLinkOptions, independent_callables)
+        )
         .def(nb::init<>())
         .def(
             "__init__",

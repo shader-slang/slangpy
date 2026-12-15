@@ -919,6 +919,12 @@ ref<ShaderProgram> SlangSession::link_program(
     for (auto module : desc.modules) {
         module->populate_build_data(build);
     }
+    if (link_options) {
+        for (const auto& callable : link_options->independent_callables) {
+            SGL_CHECK(callable && callable->module()->session() == this, "Expected a callable from this session.");
+            callable->module()->populate_build_data(build);
+        }
+    }
     program->link(build);
     program->store_built_data(build);
 
@@ -1824,10 +1830,9 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
 
     Timer timer;
 
-    // Compose the program from it's components.
-    Slang::ComPtr<slang::IComponentType> composed_program;
+    // Collect the components of the main program.
+    std::vector<slang::IComponentType*> component_types;
     {
-        std::vector<slang::IComponentType*> component_types;
         std::set<slang::IComponentType*> seen_components;
 
         auto add_component = [&](slang::IComponentType* comp)
@@ -1846,11 +1851,15 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
             const SlangEntryPointData* entry_point_data = build_data.entry_points[entry_point.get()];
             component_types.push_back(entry_point_data->component);
         }
+    }
 
+    auto compose = [&](std::span<slang::IComponentType*> components)
+    {
+        Slang::ComPtr<slang::IComponentType> composed_program;
         Slang::ComPtr<ISlangBlob> diagnostics;
         SGL_CATCH_INTERNAL_SLANG_ERROR(session->createCompositeComponentType(
-            component_types.data(),
-            component_types.size(),
+            components.data(),
+            components.size(),
             composed_program.writeRef(),
             diagnostics.writeRef()
         ));
@@ -1859,7 +1868,8 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
             throw SlangCompileError(msg);
         }
         report_diagnostics(diagnostics);
-    }
+        return composed_program;
+    };
 
     // Setup link options.
     CompilerOptionEntries link_option_entries;
@@ -1894,9 +1904,9 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
             );
     }
 
-    // Link the composed program.
-    Slang::ComPtr<slang::IComponentType> linked_program;
+    auto link_component = [&](slang::IComponentType* composed_program)
     {
+        Slang::ComPtr<slang::IComponentType> linked_program;
         Slang::ComPtr<ISlangBlob> diagnostics;
         auto slang_link_option_entries = link_option_entries.slang_entries();
         SGL_CATCH_INTERNAL_SLANG_ERROR(composed_program->linkWithOptions(
@@ -1910,6 +1920,21 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
             throw SlangCompileError(msg);
         }
         report_diagnostics(diagnostics);
+        return linked_program;
+    };
+
+    auto linked_program = link_component(compose(component_types));
+    std::vector<Slang::ComPtr<slang::IComponentType>> callables;
+    std::vector<slang::IComponentType*> callable_ptrs;
+    if (desc.link_options) {
+        for (const auto& callable : desc.link_options->independent_callables) {
+            slang::IComponentType* components[] = {
+                build_data.modules.at(callable->module())->component.get(),
+                build_data.entry_points.at(callable.get())->component.get(),
+            };
+            callables.push_back(link_component(compose(components)));
+            callable_ptrs.push_back(callables.back().get());
+        }
     }
 
     // Create shader program.
@@ -1919,6 +1944,11 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
             .slangGlobalScope = linked_program,
             .label = desc.label.empty() ? nullptr : desc.label.c_str(),
         };
+        if (!callable_ptrs.empty()) {
+            rhi_desc.linkingStyle = rhi::LinkingStyle::SingleProgramWithCallables;
+            rhi_desc.slangEntryPoints = callable_ptrs.data();
+            rhi_desc.slangEntryPointCount = narrow_cast<uint32_t>(callable_ptrs.size());
+        }
 
         Slang::ComPtr<ISlangBlob> diagnostics;
         if (device->rhi_device()->createShaderProgram(rhi_desc, rhi_shader_program.writeRef(), diagnostics.writeRef())

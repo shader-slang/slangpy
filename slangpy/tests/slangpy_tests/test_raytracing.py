@@ -145,5 +145,40 @@ def test_raytracing(device_type: DeviceType):
     assert np.allclose(data[63, 63, :], [1, 0, 1], atol=0.01)
 
 
+@pytest.mark.parametrize("device_type", [DeviceType.d3d12, DeviceType.vulkan])
+def test_independent_callables(device_type: DeviceType):
+    device = helpers.get_device(device_type)
+    if not device.has_feature(spy.Feature.ray_tracing):
+        pytest.skip("Ray tracing unavailable")
+
+    module = Module.load_from_source(
+        device,
+        "callable_caller",
+        """
+        struct Payload { uint value; };
+        uint invoke(uint index) {
+            Payload p = {index};
+            CallShader(index, p);
+            return p.value;
+        }
+    """,
+    )
+    for delta in (3, 7):
+        shader = device.load_module_from_source(
+            f"callee_{delta}",
+            f"""
+            struct Payload {{ uint value; }};
+            [shader("callable")]
+            void add_value(inout Payload p) {{ p.value += {delta}; }}
+        """,
+        )
+        ep = shader.entry_point("add_value")
+        result = Tensor.zeros(device, (2,), dtype="uint")
+        module.invoke.ray_tracing(hit_groups=[], callable_entry_points=[ep, ep])(
+            index=spy.call_id(), _result=result
+        )
+        np.testing.assert_array_equal(result.to_numpy(), [delta, delta + 1])
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-s"])

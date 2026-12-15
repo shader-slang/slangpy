@@ -21,6 +21,7 @@ from slangpy import (
     NativeHandleType,
     RayTracingPipelineFlags,
     HitGroupDesc,
+    SlangEntryPoint,
 )
 from slangpy.slangpy import Shape
 
@@ -73,7 +74,7 @@ class FunctionBuildInfo:
         self.ray_tracing_hit_groups: list[HitGroupDesc] = []
         self.ray_tracing_miss_entry_points: list[str] = []
         self.ray_tracing_hit_group_names: Optional[list[str]] = None
-        self.ray_tracing_callable_entry_points: list[str] = []
+        self.ray_tracing_callable_entry_points: list[Union[str, SlangEntryPoint]] = []
         self.ray_tracing_max_recursion: int = 0
         self.ray_tracing_max_ray_payload_size: int = 0
         self.ray_tracing_max_attribute_size: int = 8
@@ -192,7 +193,7 @@ class FunctionNode(NativeFunctionNode):
         hit_groups: Sequence["HitGroupDescParam"],
         miss_entry_points: Sequence[str] = [],
         hit_group_names: Optional[Sequence[str]] = None,
-        callable_entry_points: Sequence[str] = [],
+        callable_entry_points: Sequence[Union[str, SlangEntryPoint]] = [],
         max_recursion: int = 1,
         max_ray_payload_size: int = 32,
         max_attribute_size: int = 8,
@@ -200,6 +201,9 @@ class FunctionNode(NativeFunctionNode):
     ):
         """
         Specify the ray tracing pipeline configuration.
+        Callable names resolve in this module. SlangEntryPoint objects are linked separately
+        with their own modules and must use compatible global bindings and no local arguments.
+        For independent callables the user module precedes the generated raygen module.
         """
         return FunctionNodeRayTracing(
             self,
@@ -488,7 +492,7 @@ class FunctionNodeRayTracing(FunctionNode):
         hit_groups: Sequence["HitGroupDescParam"],
         miss_entry_points: Sequence[str],
         hit_group_names: Optional[Sequence[str]],
-        callable_entry_points: Sequence[str],
+        callable_entry_points: Sequence[Union[str, SlangEntryPoint]],
         max_recursion: int,
         max_ray_payload_size: int,
         max_attribute_size: int,
@@ -508,7 +512,8 @@ class FunctionNodeRayTracing(FunctionNode):
                 "flags": flags,
             },
         )
-        self.slangpy_signature = f"({hit_groups}, {miss_entry_points}, {callable_entry_points}, {max_recursion}, {max_ray_payload_size}, {max_attribute_size}, {flags})"
+        callable_keys = [ep if isinstance(ep, str) else id(ep) for ep in callable_entry_points]
+        self.slangpy_signature = f"({hit_groups}, {miss_entry_points}, {callable_keys}, {max_recursion}, {max_ray_payload_size}, {max_attribute_size}, {flags})"
 
     def _populate_build_info(self, info: FunctionBuildInfo):
         d = cast(dict[str, Any], self._native_data)

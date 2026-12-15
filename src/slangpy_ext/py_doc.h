@@ -9174,6 +9174,11 @@ static const char *mkd_doc_sgl_SlangLinkOptions_dump_intermediates = R"doc(When 
 
 static const char *mkd_doc_sgl_SlangLinkOptions_dump_intermediates_prefix = R"doc(The file name prefix for the intermediate source output.)doc";
 
+static const char *mkd_doc_sgl_SlangLinkOptions_independent_callables =
+R"doc(Callable shaders linked individually with their own modules. These must
+use a compatible subset of the main program's global bindings and no
+local shader arguments.)doc";
+
 static const char *mkd_doc_sgl_SlangLinkOptions_floating_point_mode = R"doc(Specifies the floating point mode.)doc";
 
 static const char *mkd_doc_sgl_SlangLinkOptions_optimization = R"doc(Specifies the optimization level.)doc";

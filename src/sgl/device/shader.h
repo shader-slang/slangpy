@@ -223,6 +223,10 @@ struct SlangLinkOptions {
 
     /// The file name prefix for the intermediate source output.
     std::optional<std::string> dump_intermediates_prefix;
+
+    /// Callable shaders linked individually with their own modules. These must use a compatible
+    /// subset of the main program's global bindings and no local shader arguments.
+    std::vector<ref<SlangEntryPoint>> independent_callables;
 };
 
 struct SlangSessionData;

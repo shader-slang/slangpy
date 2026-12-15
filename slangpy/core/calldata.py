@@ -490,7 +490,16 @@ class CallData(NativeCallData):
         # Hash the code to get a unique identifier for the module.
         # We add type conformances to the start of the code to ensure that the hash is unique
         code_minus_header = str(build_info.type_conformances) + code[len(codegen.header) :]
-        hash = hashlib.sha256(code_minus_header.encode()).hexdigest()
+        source_hash = hashlib.sha256(code_minus_header.encode()).hexdigest()
+        hash = source_hash
+        callables = build_info.ray_tracing_callable_entry_points
+        independent = [ep for ep in callables if not isinstance(ep, str)]
+        if independent:
+            # Distinguish independently linked modules without changing the Slang source hash.
+            callable_keys = [ep if isinstance(ep, str) else id(ep) for ep in callables]
+            hash += repr(callable_keys)
+            # Keep Python identities valid for the lifetime of these pipeline cache keys.
+            build_info.module.independent_callables.update(independent)
 
         # Check if we've already built this module.
         if hash in build_info.module.pipeline_cache:
@@ -507,7 +516,7 @@ class CallData(NativeCallData):
             self.log_debug(f"  Building new pipeline with hash {hash}")
             session = build_info.module.session
             device = session.device
-            module = session.load_module_from_source(hash, code)
+            module = session.load_module_from_source(source_hash, code)
             opts = SlangLinkOptions()
             opts.dump_intermediates = _DUMP_SLANG_INTERMEDIATES
             opts.dump_intermediates_prefix = sanitized
@@ -553,18 +562,18 @@ class CallData(NativeCallData):
                     (name, None) for name in build_info.ray_tracing_miss_entry_points if name
                 )
                 entry_point_names.update(
-                    (name, None) for name in build_info.ray_tracing_callable_entry_points if name
+                    (name, None) for name in callables if isinstance(name, str) and name
                 )
                 # Add entry points for every user-defined entry point in the hit groups, miss shaders, and callable shaders.
                 eps.extend(
                     build_info.module.device_module.entry_point(name) for name in entry_point_names
                 )
 
-                program = session.link_program(
-                    [module, build_info.module.device_module],
-                    eps,
-                    opts,
-                )
+                modules = [module, build_info.module.device_module]
+                if independent:
+                    opts.independent_callables = list(dict.fromkeys(independent))
+                    modules.reverse()
+                program = session.link_program(modules, eps, opts)
                 self.pipeline = device.create_ray_tracing_pipeline(
                     program,
                     hit_groups=build_info.ray_tracing_hit_groups,
@@ -581,7 +590,9 @@ class CallData(NativeCallData):
                     ray_gen_entry_points=["raygen_main"],
                     miss_entry_points=build_info.ray_tracing_miss_entry_points,
                     hit_group_names=hit_group_names,
-                    callable_entry_points=build_info.ray_tracing_callable_entry_points,
+                    callable_entry_points=[
+                        ep if isinstance(ep, str) else ep.name for ep in callables
+                    ],
                 )
                 build_info.module.shader_table_cache[hash] = self.shader_table
             else:
