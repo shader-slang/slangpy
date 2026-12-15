@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union, Sequence
 from slangpy.core.function import Function
 from slangpy.core.struct import Struct
 
-from slangpy import Pipeline, ShaderTable, SlangModule, Device, Logger
+from slangpy import Pipeline, ShaderTable, SlangEntryPoint, SlangModule, Device, Logger
 from slangpy.core.native import NativeCallDataCache
 from slangpy.native_func import BaseModule
 from slangpy.reflection import SlangProgramLayout
@@ -82,7 +82,7 @@ class Module(BaseModule):
         self.call_data_cache = CallDataCache()
         self.dispatch_data_cache: dict[str, "DispatchData"] = {}
         self.pipeline_cache: dict[str, Pipeline] = {}
-        self.independent_callables: set[Any] = set()
+        self._independent_callables: set[SlangEntryPoint] = set()
         self.shader_table_cache: dict[str, ShaderTable] = {}
         self.logger: Optional[Logger] = None
 
@@ -196,6 +196,7 @@ class Module(BaseModule):
         # Clear all caches
         self.dispatch_data_cache = {}
         self.pipeline_cache = {}
+        self._independent_callables.clear()
         self.shader_table_cache = {}
         self._attr_cache = {}
 

@@ -499,7 +499,7 @@ class CallData(NativeCallData):
             callable_keys = [ep if isinstance(ep, str) else id(ep) for ep in callables]
             hash += repr(callable_keys)
             # Keep Python identities valid for the lifetime of these pipeline cache keys.
-            build_info.module.independent_callables.update(independent)
+            build_info.module._independent_callables.update(independent)
 
         # Check if we've already built this module.
         if hash in build_info.module.pipeline_cache:
