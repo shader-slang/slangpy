@@ -1926,7 +1926,16 @@ void ShaderProgram::link(SlangSessionBuild& build_data) const
     auto linked_program = link_component(compose(component_types));
     std::vector<Slang::ComPtr<slang::IComponentType>> callables;
     std::vector<slang::IComponentType*> callable_ptrs;
-    if (desc.link_options) {
+    if (desc.link_options && !desc.link_options->independent_callables.empty()) {
+        // Slang normally allocates the Vulkan bindless heap after the last parameter block.
+        // A callable can have fewer blocks, but must address the same heap as its caller.
+        if (device->type() == DeviceType::vulkan) {
+            auto layout = linked_program->getLayout();
+            SGL_CHECK_NOT_NULL(layout);
+            SlangInt space = layout->getBindlessSpaceIndex();
+            if (space >= 0)
+                link_option_entries.add(slang::CompilerOptionName::BindlessSpaceIndex, narrow_cast<int>(space));
+        }
         for (const auto& callable : desc.link_options->independent_callables) {
             slang::IComponentType* components[] = {
                 build_data.modules.at(callable->module())->component.get(),
