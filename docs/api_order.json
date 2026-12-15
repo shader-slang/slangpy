@@ -80,6 +80,7 @@
         "slangpy.AccelerationStructureQueryDesc",
         "slangpy.AccelerationStructureSizes",
         "slangpy.AdapterInfo",
+        "slangpy.AdapterType",
         "slangpy.AspectBlendDesc",
         "slangpy.BaseReflectionObject",
         "slangpy.BlendFactor",
