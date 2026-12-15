@@ -24,15 +24,22 @@ def test_create_device_with_adapter_luid(device_type: spy.DeviceType):
     for adapter in adapters:
         assert adapter.device_type == device_type
         assert isinstance(adapter.adapter_type, spy.AdapterType)
-        # Adapters can only be distinguished by LUID if it is unique.
-        if luids.count(tuple(adapter.luid)) > 1:
-            continue
+
+    # Only the default adapter is known to support device creation (enumeration does not filter by capabilities),
+    # so select it explicitly by LUID.
+    default_device = spy.Device(type=device_type, label=f"adapter-default-{device_type.name}")
+    default_name = default_device.info.adapter_name
+    default_device.close()
+
+    # Adapters can only be distinguished by name/LUID if they are unique.
+    matches = [a for a in adapters if a.name == default_name]
+    if len(matches) == 1 and luids.count(tuple(matches[0].luid)) == 1:
         device = spy.Device(
             type=device_type,
-            adapter_luid=adapter.luid,
+            adapter_luid=matches[0].luid,
             label=f"adapter-luid-{device_type.name}",
         )
-        assert device.info.adapter_name == adapter.name
+        assert device.info.adapter_name == default_name
         device.close()
 
     # An unknown LUID fails device creation.
