@@ -852,18 +852,19 @@ void Context::draw(
     int vertex_offset = 0;
     int index_offset = 0;
     ImVec2 clip_off = draw_data->DisplayPos;
-    ImVec2 inv_scale = ImVec2(1.f / draw_data->FramebufferScale.x, 1.f / draw_data->FramebufferScale.y);
+    ImVec2 clip_scale = draw_data->FramebufferScale;
     for (int n = 0; n < draw_data->CmdListsCount; n++) {
         const ImDrawList* cmd_list = draw_data->CmdLists[n];
         for (int cmd_i = 0; cmd_i < cmd_list->CmdBuffer.Size; cmd_i++) {
             const ImDrawCmd* pcmd = &cmd_list->CmdBuffer[cmd_i];
             SGL_ASSERT(pcmd->UserCallback == nullptr);
-            // Project scissor/clipping rectangles into framebuffer space.
+            // Project scissor/clipping rectangles into framebuffer space, like
+            // stock imgui backends do: subtract DisplayPos, multiply by FramebufferScale.
             ScissorRect clip_rect{
-                .min_x = uint32_t((pcmd->ClipRect.x - clip_off.x) * inv_scale.x),
-                .min_y = uint32_t((pcmd->ClipRect.y - clip_off.y) * inv_scale.y),
-                .max_x = uint32_t((pcmd->ClipRect.z - clip_off.x) * inv_scale.x),
-                .max_y = uint32_t((pcmd->ClipRect.w - clip_off.y) * inv_scale.y),
+                .min_x = uint32_t(std::max((pcmd->ClipRect.x - clip_off.x) * clip_scale.x, 0.f)),
+                .min_y = uint32_t(std::max((pcmd->ClipRect.y - clip_off.y) * clip_scale.y, 0.f)),
+                .max_x = uint32_t(std::max((pcmd->ClipRect.z - clip_off.x) * clip_scale.x, 0.f)),
+                .max_y = uint32_t(std::max((pcmd->ClipRect.w - clip_off.y) * clip_scale.y, 0.f)),
             };
             if (clip_rect.max_x <= clip_rect.min_x || clip_rect.max_y <= clip_rect.min_y)
                 continue;
@@ -897,7 +898,7 @@ void Context::draw_sw(
 
     bool is_srgb_format = get_format_info(texture_view->format()).is_srgb_format();
 
-    ImVec2 inv_scale = ImVec2(1.f / draw_data->FramebufferScale.x, 1.f / draw_data->FramebufferScale.y);
+    ImVec2 clip_scale2 = draw_data->FramebufferScale;
 
     // Pass 1: Setup triangles
     {
@@ -936,12 +937,12 @@ void Context::draw_sw(
                     continue;
 
                 int2 clip_min = int2(
-                    (pcmd->ClipRect.x - clip_off.x) * inv_scale.x,
-                    (pcmd->ClipRect.y - clip_off.y) * inv_scale.y
+                    (pcmd->ClipRect.x - clip_off.x) * clip_scale2.x,
+                    (pcmd->ClipRect.y - clip_off.y) * clip_scale2.y
                 );
                 int2 clip_max = int2(
-                    (pcmd->ClipRect.z - clip_off.x) * inv_scale.x,
-                    (pcmd->ClipRect.w - clip_off.y) * inv_scale.y
+                    (pcmd->ClipRect.z - clip_off.x) * clip_scale2.x,
+                    (pcmd->ClipRect.w - clip_off.y) * clip_scale2.y
                 );
                 uint32_t tiles_x = (uint32_t(clip_max.x - clip_min.x) + TILE_SIZE - 1) / TILE_SIZE;
                 uint32_t tiles_y = (uint32_t(clip_max.y - clip_min.y) + TILE_SIZE - 1) / TILE_SIZE;
@@ -1009,12 +1010,12 @@ void Context::draw_sw(
                     continue;
 
                 int2 clip_min = int2(
-                    (pcmd->ClipRect.x - clip_off.x) * inv_scale.x,
-                    (pcmd->ClipRect.y - clip_off.y) * inv_scale.y
+                    (pcmd->ClipRect.x - clip_off.x) * clip_scale2.x,
+                    (pcmd->ClipRect.y - clip_off.y) * clip_scale2.y
                 );
                 int2 clip_max = int2(
-                    (pcmd->ClipRect.z - clip_off.x) * inv_scale.x,
-                    (pcmd->ClipRect.w - clip_off.y) * inv_scale.y
+                    (pcmd->ClipRect.z - clip_off.x) * clip_scale2.x,
+                    (pcmd->ClipRect.w - clip_off.y) * clip_scale2.y
                 );
                 uint32_t tiles_x = (uint32_t(clip_max.x - clip_min.x) + TILE_SIZE - 1) / TILE_SIZE;
                 uint32_t tiles_y = (uint32_t(clip_max.y - clip_min.y) + TILE_SIZE - 1) / TILE_SIZE;
