@@ -9,6 +9,10 @@ class Texture;
 }
 #define ImTextureID ::sgl::Texture*
 
+// imgui 1.92+ makes the stb_truetype font loader opt-in; without it no font can
+// rasterize ("FontData is incorrect" at first bake) and every UI renders nothing.
+#define IMGUI_ENABLE_STB_TRUETYPE
+
 #include "sgl/math/vector_types.h"
 
 #define IM_VEC2_CLASS_EXTRA                                                                                            \
