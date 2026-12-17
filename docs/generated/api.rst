@@ -5275,6 +5275,10 @@ Device
         :type: Feature
         :value: Feature.atomic_bfloat16
 
+    .. py:attribute:: slangpy.Feature.texture_formats_tier2
+        :type: Feature
+        :value: Feature.texture_formats_tier2
+
 
 
 ----
