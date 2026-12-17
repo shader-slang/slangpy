@@ -898,7 +898,7 @@ void Context::draw_sw(
 
     bool is_srgb_format = get_format_info(texture_view->format()).is_srgb_format();
 
-    ImVec2 clip_scale2 = draw_data->FramebufferScale;
+    ImVec2 inv_scale = ImVec2(1.f / draw_data->FramebufferScale.x, 1.f / draw_data->FramebufferScale.y);
 
     // Pass 1: Setup triangles
     {
@@ -937,12 +937,12 @@ void Context::draw_sw(
                     continue;
 
                 int2 clip_min = int2(
-                    (pcmd->ClipRect.x - clip_off.x) * clip_scale2.x,
-                    (pcmd->ClipRect.y - clip_off.y) * clip_scale2.y
+                    (pcmd->ClipRect.x - clip_off.x) * inv_scale.x,
+                    (pcmd->ClipRect.y - clip_off.y) * inv_scale.y
                 );
                 int2 clip_max = int2(
-                    (pcmd->ClipRect.z - clip_off.x) * clip_scale2.x,
-                    (pcmd->ClipRect.w - clip_off.y) * clip_scale2.y
+                    (pcmd->ClipRect.z - clip_off.x) * inv_scale.x,
+                    (pcmd->ClipRect.w - clip_off.y) * inv_scale.y
                 );
                 uint32_t tiles_x = (uint32_t(clip_max.x - clip_min.x) + TILE_SIZE - 1) / TILE_SIZE;
                 uint32_t tiles_y = (uint32_t(clip_max.y - clip_min.y) + TILE_SIZE - 1) / TILE_SIZE;
@@ -1010,12 +1010,12 @@ void Context::draw_sw(
                     continue;
 
                 int2 clip_min = int2(
-                    (pcmd->ClipRect.x - clip_off.x) * clip_scale2.x,
-                    (pcmd->ClipRect.y - clip_off.y) * clip_scale2.y
+                    (pcmd->ClipRect.x - clip_off.x) * inv_scale.x,
+                    (pcmd->ClipRect.y - clip_off.y) * inv_scale.y
                 );
                 int2 clip_max = int2(
-                    (pcmd->ClipRect.z - clip_off.x) * clip_scale2.x,
-                    (pcmd->ClipRect.w - clip_off.y) * clip_scale2.y
+                    (pcmd->ClipRect.z - clip_off.x) * inv_scale.x,
+                    (pcmd->ClipRect.w - clip_off.y) * inv_scale.y
                 );
                 uint32_t tiles_x = (uint32_t(clip_max.x - clip_min.x) + TILE_SIZE - 1) / TILE_SIZE;
                 uint32_t tiles_y = (uint32_t(clip_max.y - clip_min.y) + TILE_SIZE - 1) / TILE_SIZE;
