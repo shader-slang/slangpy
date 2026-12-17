@@ -130,6 +130,8 @@ enum class Feature : uint32_t {
     residency_set = static_cast<uint32_t>(rhi::Feature::ResidencySet),
     // CUDA specific features
     atomic_bfloat16 = static_cast<uint32_t>(rhi::Feature::AtomicBfloat16),
+    // WebGPU specific features
+    texture_formats_tier2 = static_cast<uint32_t>(rhi::Feature::TextureFormatsTier2),
 
     count,
 };
@@ -217,6 +219,7 @@ SGL_ENUM_INFO(
         {Feature::argument_buffer_tier2, "argument_buffer_tier2"},
         {Feature::residency_set, "residency_set"},
         {Feature::atomic_bfloat16, "atomic_bfloat16"},
+        {Feature::texture_formats_tier2, "texture_formats_tier2"},
     }
 );
 SGL_ENUM_REGISTER(Feature);
