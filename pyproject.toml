@@ -85,3 +85,8 @@ reportInvalidTypeForm = "warning"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# Dump all-thread Python stacks after 10 minutes per test so CI hangs (e.g. GPU driver
+# deadlocks, issue #1313) self-diagnose instead of stalling silently. faulthandler's
+# watchdog works even when the stuck thread holds the GIL inside a native call, where a
+# signal-based timeout could not fire. It dumps but does not kill the run.
+faulthandler_timeout = 600
