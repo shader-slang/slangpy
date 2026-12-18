@@ -813,8 +813,6 @@ void Context::draw(
     CommandEncoder* command_encoder
 )
 {
-    ImGuiIO& io = ImGui::GetIO();
-
     bool is_srgb_format = get_format_info(texture_view->format()).is_srgb_format();
 
     // Render command lists.
@@ -827,16 +825,24 @@ void Context::draw(
             },
         },
     });
+    // Use the draw data's own display size, not the internal imgui context's io:
+    // when rendering external draw data (e.g. imgui_bundle) the internal context
+    // never began a frame and its DisplaySize is 0x0, which zeroes the viewport.
+    const float2 display_size = {draw_data->DisplaySize.x, draw_data->DisplaySize.y};
+    const float2 fb_size = {
+        draw_data->DisplaySize.x * draw_data->FramebufferScale.x,
+        draw_data->DisplaySize.y * draw_data->FramebufferScale.y,
+    };
     ShaderObject* shader_object = pass_encoder->bind_pipeline(get_render_pipeline(texture_view->desc().format));
     ShaderCursor shader_cursor = ShaderCursor(shader_object);
     shader_cursor["sampler"] = m_sampler;
-    shader_cursor["scale"] = 2.f / float2(io.DisplaySize.x, -io.DisplaySize.y);
+    shader_cursor["scale"] = 2.f / float2(display_size.x, -display_size.y);
     shader_cursor["offset"] = float2(-1.f, 1.f);
     shader_cursor["is_srgb_format"] = is_srgb_format;
     ShaderOffset shader_offset_texture = shader_cursor["texture"].offset();
 
     RenderState render_state = {
-        .viewports = {Viewport::from_size(io.DisplaySize.x, io.DisplaySize.y)},
+        .viewports = {Viewport::from_size(fb_size.x, fb_size.y)},
         .scissor_rects = {ScissorRect{}},
         .vertex_buffers = {vertex_buffer},
         .index_buffer = index_buffer,
@@ -846,18 +852,19 @@ void Context::draw(
     int vertex_offset = 0;
     int index_offset = 0;
     ImVec2 clip_off = draw_data->DisplayPos;
-    ImVec2 inv_scale = ImVec2(1.f / draw_data->FramebufferScale.x, 1.f / draw_data->FramebufferScale.y);
+    ImVec2 clip_scale = draw_data->FramebufferScale;
     for (int n = 0; n < draw_data->CmdListsCount; n++) {
         const ImDrawList* cmd_list = draw_data->CmdLists[n];
         for (int cmd_i = 0; cmd_i < cmd_list->CmdBuffer.Size; cmd_i++) {
             const ImDrawCmd* pcmd = &cmd_list->CmdBuffer[cmd_i];
             SGL_ASSERT(pcmd->UserCallback == nullptr);
-            // Project scissor/clipping rectangles into framebuffer space.
+            // Project scissor/clipping rectangles into framebuffer space, like
+            // stock imgui backends do: subtract DisplayPos, multiply by FramebufferScale.
             ScissorRect clip_rect{
-                .min_x = uint32_t((pcmd->ClipRect.x - clip_off.x) * inv_scale.x),
-                .min_y = uint32_t((pcmd->ClipRect.y - clip_off.y) * inv_scale.y),
-                .max_x = uint32_t((pcmd->ClipRect.z - clip_off.x) * inv_scale.x),
-                .max_y = uint32_t((pcmd->ClipRect.w - clip_off.y) * inv_scale.y),
+                .min_x = uint32_t(std::max((pcmd->ClipRect.x - clip_off.x) * clip_scale.x, 0.f)),
+                .min_y = uint32_t(std::max((pcmd->ClipRect.y - clip_off.y) * clip_scale.y, 0.f)),
+                .max_x = uint32_t(std::max((pcmd->ClipRect.z - clip_off.x) * clip_scale.x, 0.f)),
+                .max_y = uint32_t(std::max((pcmd->ClipRect.w - clip_off.y) * clip_scale.y, 0.f)),
             };
             if (clip_rect.max_x <= clip_rect.min_x || clip_rect.max_y <= clip_rect.min_y)
                 continue;
