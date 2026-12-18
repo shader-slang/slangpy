@@ -17,6 +17,16 @@ Fence::Fence(ref<Device> device, FenceDesc desc)
 {
     SGL_ASSERT(m_device);
 
+    SGL_CHECK(
+        m_device->has_feature(Feature::fence),
+        "Fences are not supported on this device (Feature.fence). "
+        "Use submit IDs with Device.is_submit_finished/wait_for_submit to track completion."
+    );
+    SGL_CHECK(
+        !m_desc.shared || m_device->has_feature(Feature::shared_fence),
+        "Shared fences are not supported on this device (Feature.shared_fence)."
+    );
+
     rhi::FenceDesc rhi_desc{
         .initialValue = m_desc.initial_value,
         .isShared = m_desc.shared,

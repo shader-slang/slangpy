@@ -3817,8 +3817,14 @@ is open.
 static const char *mkd_doc_sgl_Device_is_submit_finished =
 R"doc(Check if a submission is finished executing.
 
+Submissions finish in order: a submission is only reported as finished
+once all earlier submissions are finished as well. A finished
+submission may be reported with a delay, but a submission is never
+reported as finished while it is still executing.
+
 Args:
-    id: Submission ID.
+    id: Submission ID returned by ``submit_command_buffers`` or
+        ``submit_command_buffer``.
 
 Returns:
     True if the submission is finished executing.
@@ -3857,10 +3863,6 @@ static const char *mkd_doc_sgl_Device_m_command_recording_submitted_callbacks = 
 
 static const char *mkd_doc_sgl_Device_m_cuda_device = R"doc()doc";
 
-static const char *mkd_doc_sgl_Device_m_cuda_semaphore =
-R"doc(CUDA import of the global fence. CUDA only waits on it (device ->
-CUDA).)doc";
-
 static const char *mkd_doc_sgl_Device_m_cuda_to_device_fence =
 R"doc(Shared fence signaled only by CUDA and waited on by the graphics queue
 (CUDA -> device).)doc";
@@ -3873,6 +3875,12 @@ static const char *mkd_doc_sgl_Device_m_debug_printer = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_m_desc = R"doc()doc";
 
+static const char *mkd_doc_sgl_Device_m_device_to_cuda_fence =
+R"doc(Shared fence signaled only by the graphics queue and waited on by CUDA
+(device -> CUDA).)doc";
+
+static const char *mkd_doc_sgl_Device_m_device_to_cuda_semaphore = R"doc(CUDA import of m_device_to_cuda_fence.)doc";
+
 static const char *mkd_doc_sgl_Device_m_device_children = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_m_device_children_mutex = R"doc()doc";
@@ -3880,8 +3888,6 @@ static const char *mkd_doc_sgl_Device_m_device_children_mutex = R"doc()doc";
 static const char *mkd_doc_sgl_Device_m_device_close_callbacks = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_m_features = R"doc()doc";
-
-static const char *mkd_doc_sgl_Device_m_global_fence = R"doc()doc";
 
 static const char *mkd_doc_sgl_Device_m_global_session = R"doc()doc";
 
@@ -4208,10 +4214,15 @@ prefetch_module).
 )doc";
 
 static const char *mkd_doc_sgl_Device_wait_for_submit =
-R"doc(Wait for a submission to finish execution.
+R"doc(Wait for a submission (and all earlier submissions) to finish
+execution.
+
+It is an error to wait for an ID that was not returned by a
+submission.
 
 Args:
-    id: Submission ID.
+    id: Submission ID returned by ``submit_command_buffers`` or
+        ``submit_command_buffer``.
 
 )doc";
 
@@ -4349,6 +4360,8 @@ static const char *mkd_doc_sgl_Feature_custom_border_color = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_double = R"doc()doc";
 
+static const char *mkd_doc_sgl_Feature_fence = R"doc(Timeline fences (``Fence``).)doc";
+
 static const char *mkd_doc_sgl_Feature_float8 = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_fragment_shading_rate = R"doc()doc";
@@ -4408,6 +4421,8 @@ static const char *mkd_doc_sgl_Feature_shader_abort = R"doc()doc";
 static const char *mkd_doc_sgl_Feature_shader_execution_reordering = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_shader_resource_min_lod = R"doc()doc";
+
+static const char *mkd_doc_sgl_Feature_shared_fence = R"doc(Fences with shared handles for interop (``FenceDesc::shared``).)doc";
 
 static const char *mkd_doc_sgl_Feature_sm_5_1 = R"doc()doc";
 
