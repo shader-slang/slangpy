@@ -196,6 +196,8 @@ def test_free_create_sampler(device_type: spy.DeviceType):
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_free_create_fence(device_type: spy.DeviceType):
     device = helpers.get_device(device_type)
+    if not device.has_feature(spy.Feature.fence):
+        pytest.skip("Fences are not supported on this device")
     with device:
         # Test desc overload.
         fence = spy.create_fence(spy.FenceDesc())

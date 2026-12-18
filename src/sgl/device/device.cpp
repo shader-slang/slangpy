@@ -459,9 +459,6 @@ void Device::init()
     // Create graphics queue.
     SLANG_RHI_CALL(m_rhi_device->getQueue(rhi::QueueType::Graphics, m_rhi_graphics_queue.writeRef()), this);
 
-    // Create global fence to synchronize command submission.
-    m_global_fence = create_fence({.shared = m_desc.enable_cuda_interop});
-
     // Finalize CUDA interop.
     if (m_desc.enable_cuda_interop) {
 
@@ -470,15 +467,17 @@ void Device::init()
         if (!m_cuda_device)
             m_cuda_device = make_ref<cuda::Device>(cuda::Device::select_device(this));
 
-        // Create a second shared fence for CUDA -> device synchronization. Only the CUDA stream signals it,
-        // while only the graphics queue signals the global fence. A timeline fence with two unordered producers
-        // can be signaled out of order, which is invalid.
+        // Create two shared fences for synchronization between the device and CUDA, one for each direction.
+        // The device -> CUDA fence is only signaled by the graphics queue, the CUDA -> device fence is only
+        // signaled by the CUDA stream. A timeline fence with two unordered producers can be signaled out of
+        // order, which is invalid.
+        m_device_to_cuda_fence = create_fence({.shared = true});
         m_cuda_to_device_fence = create_fence({.shared = true});
 
         // Create the semaphores for interop.
         {
             SGL_CU_SCOPE(this);
-            m_cuda_semaphore = make_ref<cuda::ExternalSemaphore>(m_global_fence);
+            m_device_to_cuda_semaphore = make_ref<cuda::ExternalSemaphore>(m_device_to_cuda_fence);
             m_cuda_to_device_semaphore = make_ref<cuda::ExternalSemaphore>(m_cuda_to_device_fence);
         }
 
@@ -656,9 +655,9 @@ std::exception_ptr Device::shutdown(bool notify_callbacks) noexcept
 
     // The semaphores refer to the fences, and their destructors manage their CUDA context.
     m_cuda_to_device_semaphore.reset();
-    m_cuda_semaphore.reset();
+    m_device_to_cuda_semaphore.reset();
     m_cuda_to_device_fence.reset();
-    m_global_fence.reset();
+    m_device_to_cuda_fence.reset();
 
     // Cached reflection layouts can own shader objects strongly; break those cycles before releasing Slang state.
     attempt(
@@ -1191,10 +1190,6 @@ uint64_t Device::submit_command_buffers(
         rhi_signal_fence_values.push_back(fence_value);
     }
 
-    // Handle signal for global fence.
-    rhi_signal_fences.push_back(m_global_fence->rhi_fence());
-    rhi_signal_fence_values.push_back(m_global_fence->update_signaled_value());
-
     // Handle actual submit.
     SGL_ASSERT(rhi_wait_fences.size() == rhi_wait_fence_values.size());
     SGL_ASSERT(rhi_signal_fences.size() == rhi_signal_fence_values.size());
@@ -1209,9 +1204,8 @@ uint64_t Device::submit_command_buffers(
         .signalFenceCount = narrow_cast<uint32_t>(rhi_signal_fences.size()),
         .cudaStream = cuda_stream_ptr,
     };
-    SLANG_RHI_CALL(m_rhi_graphics_queue->submit(rhi_submit_desc), this);
-
-    const uint64_t submit_id = m_global_fence->signaled_value();
+    uint64_t submit_id = 0;
+    SLANG_RHI_CALL(m_rhi_graphics_queue->submit(rhi_submit_desc, &submit_id), this);
 
     for (CommandBuffer* command_buffer : command_buffers)
         command_buffer->_notify_submitted(submit_id);
@@ -1267,12 +1261,14 @@ std::vector<ref<CommandBuffer>> Device::end_retain_command_buffers()
 
 bool Device::is_submit_finished(uint64_t id)
 {
-    return id <= m_global_fence->current_value();
+    uint64_t completed_id = 0;
+    SLANG_RHI_CALL(m_rhi_graphics_queue->getCompletedSubmissionId(&completed_id), this);
+    return id <= completed_id;
 }
 
 void Device::wait_for_submit(uint64_t id)
 {
-    m_global_fence->wait(id);
+    SLANG_RHI_CALL(m_rhi_graphics_queue->waitForSubmission(id, rhi::kTimeoutInfinite), this);
 }
 
 void Device::wait_for_idle(CommandQueueType queue)
@@ -1302,7 +1298,6 @@ TimestampCalibration Device::get_timestamp_calibration(CommandQueueType queue) c
 void Device::sync_to_cuda(void* cuda_stream)
 {
     // Signal the CUDA -> device fence from CUDA, wait for it on graphics queue.
-    // This uses a separate fence from the global fence, so the graphics queue stays the global fence's only producer.
     if (m_supports_cuda_interop) {
         SGL_CU_SCOPE(this);
 
@@ -1331,10 +1326,10 @@ void Device::sync_to_device(void* cuda_stream)
         SGL_CU_SCOPE(this);
 
         // Increment fence signal.
-        uint64_t signal_value = m_global_fence->update_signaled_value();
+        uint64_t signal_value = m_device_to_cuda_fence->update_signaled_value();
 
         // Signal it from device.
-        rhi::IFence* fences[] = {m_global_fence->rhi_fence()};
+        rhi::IFence* fences[] = {m_device_to_cuda_fence->rhi_fence()};
         uint64_t fence_values[] = {signal_value};
         rhi::SubmitDesc submit_desc{
             .signalFences = fences,
@@ -1345,7 +1340,7 @@ void Device::sync_to_device(void* cuda_stream)
         SLANG_RHI_CALL(m_rhi_graphics_queue->submit(submit_desc), this);
 
         // Wait for it on CUDA.
-        m_cuda_semaphore->wait(m_global_fence->signaled_value(), CUstream(cuda_stream));
+        m_device_to_cuda_semaphore->wait(signal_value, CUstream(cuda_stream));
     }
 }
 

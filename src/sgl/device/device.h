@@ -786,15 +786,21 @@ public:
     /**
      * \brief Check if a submission is finished executing.
      *
-     * \param id Submission ID.
+     * Submissions finish in order: a submission is only reported as finished once all earlier
+     * submissions are finished as well. A finished submission may be reported with a delay,
+     * but a submission is never reported as finished while it is still executing.
+     *
+     * \param id Submission ID returned by \c submit_command_buffers or \c submit_command_buffer.
      * \return True if the submission is finished executing.
      */
     bool is_submit_finished(uint64_t id);
 
     /**
-     * \brief Wait for a submission to finish execution.
+     * \brief Wait for a submission (and all earlier submissions) to finish execution.
      *
-     * \param id Submission ID.
+     * It is an error to wait for an ID that was not returned by a submission.
+     *
+     * \param id Submission ID returned by \c submit_command_buffers or \c submit_command_buffer.
      */
     void wait_for_submit(uint64_t id);
 
@@ -1030,7 +1036,6 @@ private:
     Slang::ComPtr<rhi::IDevice> m_rhi_device;
     Slang::ComPtr<rhi::ICommandQueue> m_rhi_graphics_queue;
 
-    ref<Fence> m_global_fence;
 
     /// One list per open retain scope (see begin_retain_command_buffers), innermost last.
     std::vector<std::vector<ref<CommandBuffer>>> m_retained_command_buffers;
@@ -1038,8 +1043,10 @@ private:
     // Imported buffers and the semaphore must be released before the CUDA context.
     bool m_supports_cuda_interop{false};
     ref<cuda::Device> m_cuda_device;
-    /// CUDA import of the global fence. CUDA only waits on it (device -> CUDA).
-    ref<cuda::ExternalSemaphore> m_cuda_semaphore;
+    /// Shared fence signaled only by the graphics queue and waited on by CUDA (device -> CUDA).
+    ref<Fence> m_device_to_cuda_fence;
+    /// CUDA import of m_device_to_cuda_fence.
+    ref<cuda::ExternalSemaphore> m_device_to_cuda_semaphore;
     /// Shared fence signaled only by CUDA and waited on by the graphics queue (CUDA -> device).
     ref<Fence> m_cuda_to_device_fence;
     /// CUDA import of m_cuda_to_device_fence.
