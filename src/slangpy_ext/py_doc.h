@@ -4439,6 +4439,8 @@ static const char *mkd_doc_sgl_Feature_subgroup_partitioned_ext = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_surface = R"doc()doc";
 
+static const char *mkd_doc_sgl_Feature_texture_formats_tier2 = R"doc()doc";
+
 static const char *mkd_doc_sgl_Feature_timestamp_calibration = R"doc()doc";
 
 static const char *mkd_doc_sgl_Feature_timestamp_query = R"doc()doc";
