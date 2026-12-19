@@ -104,6 +104,15 @@ namespace {
                   SLANG_PASS_THROUGH_SPIRV_DIS}) {
                 global_session->setDownstreamCompilerPath(pass_through, platform::runtime_directory().string().c_str());
             }
+#if SGL_WINDOWS
+            // slang-llvm (CPU kernels) ships next to sgl only in Windows x64 packages. Slang does not fall back
+            // to its default lookup when the path lacks the library, so the path is set only when it is there.
+            if (std::filesystem::exists(platform::runtime_directory() / "slang-llvm.dll"))
+                global_session->setDownstreamCompilerPath(
+                    SLANG_PASS_THROUGH_LLVM,
+                    platform::runtime_directory().string().c_str()
+                );
+#endif
             return global_session;
         }
 
