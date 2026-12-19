@@ -277,7 +277,7 @@ set(SLANG_RHI_BUILD_TESTS OFF)
 set(SLANG_RHI_BUILD_EXAMPLES OFF)
 set(SLANG_RHI_FETCH_SLANG OFF)
 set(SLANG_RHI_ENABLE_D3D11 OFF)
-set(SLANG_RHI_ENABLE_WGPU OFF)
+set(SLANG_RHI_ENABLE_WGPU ${SGL_ENABLE_WGPU})
 # Precompiled headers are enabled for slang-rhi together with SlangPy's own targets.
 set(SLANG_RHI_ENABLE_PCH ${SGL_ENABLE_PCH} CACHE BOOL "Use precompiled headers in slang-rhi" FORCE)
 # A sanitizer-enabled SlangPy build instruments all project-owned native code,
@@ -310,6 +310,20 @@ if(SGL_LOCAL_RHI)
 else()
     add_subdirectory(slang-rhi)
     set(SGL_RHI_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/slang-rhi)
+endif()
+
+# With SGL_ENABLE_WGPU, slang-rhi loads the Dawn shared library from the directory of the module that
+# links it, so ship it next to sgl (and in the wheel).
+if(TARGET slang-rhi-dawn)
+    get_target_property(SGL_DAWN_INCLUDE_DIR slang-rhi-dawn INTERFACE_INCLUDE_DIRECTORIES)
+    get_filename_component(SGL_DAWN_DIR "${SGL_DAWN_INCLUDE_DIR}" DIRECTORY)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+        sgl_copy_binary(${SGL_DAWN_DIR}/bin/dawn.dll .)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        sgl_copy_binary(${SGL_DAWN_DIR}/lib64/libdawn.so .)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        sgl_copy_binary(${SGL_DAWN_DIR}/lib/libdawn.dylib .)
+    endif()
 endif()
 
 if(SGL_ENABLE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Windows")
