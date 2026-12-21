@@ -9,6 +9,19 @@ SlangPy uses a `semantic versioning <http://semver.org>`__ policy for its API.
 
 Unreleased
 ----------
+- Track completion of submitted command buffers with per-queue submission IDs
+  from slang-rhi instead of a global fence. The IDs returned by
+  ``Device.submit_command_buffer(s)`` are increasing, but no longer consecutive.
+  ``Device.is_submit_finished`` and ``Device.wait_for_submit`` now work correctly
+  on CUDA devices, where a submit was previously reported as finished as soon as
+  it was queued. ``Device.wait_for_submit`` raises an error for an ID that was
+  not returned by a submit, instead of blocking forever.
+- **Breaking:** Fences are only available on devices that support them natively
+  (D3D12, Vulkan, Metal), reported by the new ``Feature.fence`` and
+  ``Feature.shared_fence``. ``Device.create_fence`` and passing fences to
+  ``Device.submit_command_buffers`` raise an error on CUDA, WebGPU and CPU devices,
+  where fences were emulated and did not reflect GPU completion. Use the submit
+  IDs with ``Device.is_submit_finished`` and ``Device.wait_for_submit`` instead.
 - Support cooperative vectors (``CoopVec<T, N>``) in the functional API. A tensor,
   numpy array or torch tensor of scalars binds to a ``CoopVec<T, N>`` parameter
   through its innermost dimension, as with ``vector<T, N>``, including ``out`` and

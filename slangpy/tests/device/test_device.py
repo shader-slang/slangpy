@@ -124,6 +124,54 @@ def submit_clear(device: spy.Device, buffer: spy.Buffer) -> int:
 
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_fence_feature(device_type: spy.DeviceType) -> None:
+    """Fences are only available on devices with a native timeline fence primitive."""
+    device = helpers.get_device(device_type)
+    native = device_type in (spy.DeviceType.d3d12, spy.DeviceType.vulkan, spy.DeviceType.metal)
+    assert device.has_feature(spy.Feature.fence) == native
+    if native:
+        fence = device.create_fence()
+        buffer = device.create_buffer(size=16, usage=spy.BufferUsage.unordered_access)
+        encoder = device.create_command_encoder()
+        encoder.clear_buffer(buffer)
+        device.submit_command_buffers([encoder.finish()], signal_fences=[fence])
+        fence.wait()
+        assert fence.current_value == fence.signaled_value
+    else:
+        assert not device.has_feature(spy.Feature.shared_fence)
+        with pytest.raises(Exception):
+            device.create_fence()
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
+def test_submit_ids(device_type: spy.DeviceType) -> None:
+    """Submit IDs are positive and increasing, and can be polled and waited for."""
+    device = helpers.get_device(device_type)
+    buffer = device.create_buffer(size=16, usage=spy.BufferUsage.unordered_access)
+
+    last_id = 0
+    for _ in range(4):
+        id = submit_clear(device, buffer)
+        assert id > last_id
+        last_id = id
+
+    # Waiting for the last submit implies that all earlier submits are finished.
+    device.wait_for_submit(last_id)
+    assert device.is_submit_finished(last_id)
+    assert device.is_submit_finished(last_id - 1)
+
+    # A submit that was not made is not finished, and waiting for it is an error instead of a hang.
+    assert not device.is_submit_finished(last_id + 1000)
+    with pytest.raises(Exception):
+        device.wait_for_submit(last_id + 1000)
+
+    # After waiting for the device to become idle, all submits are finished.
+    id = submit_clear(device, buffer)
+    device.wait_for_idle()
+    assert device.is_submit_finished(id)
+
+
+@pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_cuda_interop_submit_then_sync_to_cuda(device_type: spy.DeviceType) -> None:
     """A submit followed by sync_to_cuda must leave the device usable (issue #1313)."""
     device = create_cuda_interop_device(device_type)
@@ -142,7 +190,7 @@ def test_cuda_interop_submit_then_sync_to_cuda(device_type: spy.DeviceType) -> N
 
 @pytest.mark.parametrize("device_type", helpers.DEFAULT_DEVICE_TYPES)
 def test_cuda_interop_submit_ids(device_type: spy.DeviceType) -> None:
-    """sync_to_cuda must not advance the submit IDs used by is_submit_finished and wait_for_submit."""
+    """Submit IDs stay usable with is_submit_finished and wait_for_submit when mixed with CUDA sync."""
     device = create_cuda_interop_device(device_type)
     try:
         buffer = device.create_buffer(size=16, usage=spy.BufferUsage.unordered_access)
@@ -151,14 +199,14 @@ def test_cuda_interop_submit_ids(device_type: spy.DeviceType) -> None:
         device.sync_to_cuda()
         id1 = submit_clear(device, buffer)
 
-        # sync_to_device signals the global fence once from the graphics queue, sync_to_cuda does not signal it.
-        assert id1 == id0 + 2
+        # Submit IDs are increasing, but not necessarily consecutive.
+        assert id1 > id0
 
         device.wait_for_submit(id0)
         assert device.is_submit_finished(id0)
         device.wait_for_submit(id1)
         assert device.is_submit_finished(id1)
-        assert not device.is_submit_finished(id1 + 1)
+        assert not device.is_submit_finished(id1 + 1000)
     finally:
         device.close()
 
