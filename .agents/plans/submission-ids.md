@@ -46,7 +46,7 @@ The work spans two git repositories that must change together: slang-rhi (a git 
 
 ## Decision Log
 
-- Decision: `ICommandQueue::submit` gains a second parameter `uint64_t* outSubmissionId` with default `nullptr`, instead of a field in `SubmitDesc`.
+- Decision: `ICommandQueue::submit` gains a second parameter `uint64_t* outSubmissionID` with default `nullptr`, instead of a field in `SubmitDesc`.
   Rationale: `SubmitDesc` is an input value that callers may reuse; an output field in it is easy to misuse. A defaulted pointer keeps every existing call compiling.
   Date/Author: 2026-12-18, Claude with skallweit.
 
@@ -58,7 +58,7 @@ The work spans two git repositories that must change together: slang-rhi (a git 
   Rationale: Direct3D 11, WebGPU and CUDA's default stream have no cheap per-submission completion signal. A marker placed at the end of the queue when first asked covers everything submitted before it, so it is correct and costs nothing on the submit path.
   Date/Author: 2026-12-18, Claude.
 
-- Decision: `getCompletedSubmissionId` and `waitForSubmission` are safe to call from any thread, concurrently with each other and with a `submit` on another thread. `submit` itself stays externally synchronised per queue, as it is today. The two new methods never retire command buffers or run deferred deletes.
+- Decision: `getCompletedSubmissionID` and `waitForSubmission` are safe to call from any thread, concurrently with each other and with a `submit` on another thread. `submit` itself stays externally synchronised per queue, as it is today. The two new methods never retire command buffers or run deferred deletes.
   Rationale: no backend has a thread-safe `submit` today, and making it so is out of scope. Keeping the new methods free of side effects on queue bookkeeping is what makes them safe.
   Date/Author: 2026-12-18, Claude.
 
@@ -90,6 +90,9 @@ The work spans two git repositories that must change together: slang-rhi (a git 
   Rationale: otherwise the user only sees a generic "not available" result from slang-rhi.
   Date/Author: 2026-12-18, Claude.
 
+- Decision (2026-12-21, supersedes the any-thread decision above): after review of slang-rhi PR 1048 the branch was squashed to `a0e17115` with a narrower threading contract. `getCompletedSubmissionID` and `waitForSubmission` may be called from any thread on D3D12, Vulkan, Metal, CUDA and CPU; on D3D11 and WebGPU they must be externally synchronized with all other use of the device, and slang-rhi has no queue mutex there. The public names use `ID` instead of `Id`. SlangPy needed only the rename: `Device::is_submit_finished` and `Device::wait_for_submit` are called on the thread that uses the device (the profiler calls them from `Profiler::tick`, not from its worker thread), and no binding releases the GIL around them.
+  Rationale: D3D11 immediate contexts and WebGPU queues are not thread-safe, so a queue mutex alone could not make the queries safe.
+
 ## Outcomes and Retrospective
 
 Milestones 1 to 3 are implemented and validated locally on Windows with an NVIDIA GPU. In slang-rhi, the 54 `submission-id-*` test cases pass on CPU, CUDA, D3D11, D3D12, Vulkan and WebGPU, repeatedly, and the full suite shows no failures beyond the 41 that already fail on the base commit. In SlangPy, the Python suite reports 6673 passed, 706 skipped, 7 xfailed, and the C++ unit tests report 324 passed. Pre-commit passes in both repositories.
@@ -110,19 +113,19 @@ On the SlangPy side, `src/sgl/device/device.cpp` creates `m_global_fence` during
 
 ### Milestone 1: submission IDs in slang-rhi
 
-In `external/slang-rhi/include/slang-rhi.h`, change the pure virtual `submit` in `ICommandQueue` to take `uint64_t* outSubmissionId = nullptr` as a second parameter, give the inline `submit(ICommandBuffer*)` helper the same optional parameter, and append two pure virtual methods after `getTimestampCalibration`: `getCompletedSubmissionId(uint64_t* outId)` and `waitForSubmission(uint64_t id, uint64_t timeout)`. Document the rules from the Decision Log in comments above them: one ID per submit, strictly increasing, 0 never used, completion reported in order and never early, timeout in nanoseconds with `kTimeoutInfinite` allowed and 0 meaning poll, `SLANG_E_TIME_OUT` on timeout, `SLANG_E_INVALID_ARG` for an ID not yet submitted.
+In `external/slang-rhi/include/slang-rhi.h`, change the pure virtual `submit` in `ICommandQueue` to take `uint64_t* outSubmissionID = nullptr` as a second parameter, give the inline `submit(ICommandBuffer*)` helper the same optional parameter, and append two pure virtual methods after `getTimestampCalibration`: `getCompletedSubmissionID(uint64_t* outId)` and `waitForSubmission(uint64_t id, uint64_t timeout)`. Document the rules from the Decision Log in comments above them: one ID per submit, strictly increasing, 0 never used, completion reported in order and never early, timeout in nanoseconds with `kTimeoutInfinite` allowed and 0 meaning poll, `SLANG_E_TIME_OUT` on timeout, `SLANG_E_INVALID_ARG` for an ID not yet submitted.
 
-Then update every backend's `CommandQueueImpl` header and source. In all of them the submitted counter becomes `std::atomic<uint64_t>`, and the ID is written to `outSubmissionId` only when the submit succeeds.
+Then update every backend's `CommandQueueImpl` header and source. In all of them the submitted counter becomes `std::atomic<uint64_t>`, and the ID is written to `outSubmissionID` only when the submit succeeds.
 
-Direct3D 12 (`src/d3d12/d3d12-command.{h,cpp}`): `getCompletedSubmissionId` reads `m_trackingFence->GetCompletedValue()` without touching `m_lastFinishedID`. Direct3D reports `UINT64_MAX` once the device is removed, so return `SLANG_FAIL` in that case. `waitForSubmission` creates its own event handle per call, registers it with `SetEventOnCompletion`, and waits with the timeout converted to milliseconds rounded up; it must not use the shared `m_globalWaitHandle`.
+Direct3D 12 (`src/d3d12/d3d12-command.{h,cpp}`): `getCompletedSubmissionID` reads `m_trackingFence->GetCompletedValue()` without touching `m_lastFinishedID`. Direct3D reports `UINT64_MAX` once the device is removed, so return `SLANG_FAIL` in that case. `waitForSubmission` creates its own event handle per call, registers it with `SetEventOnCompletion`, and waits with the timeout converted to milliseconds rounded up; it must not use the shared `m_globalWaitHandle`.
 
-Vulkan (`src/vulkan/vk-command.{h,cpp}`): `getCompletedSubmissionId` calls `vkGetSemaphoreCounterValue` into a local variable. `waitForSubmission` calls `vkWaitSemaphores` on `m_trackingSemaphore`, mapping `VK_TIMEOUT` to `SLANG_E_TIME_OUT` and reporting other errors the way `DeviceImpl::waitForFences` in `vk-device.cpp` does.
+Vulkan (`src/vulkan/vk-command.{h,cpp}`): `getCompletedSubmissionID` calls `vkGetSemaphoreCounterValue` into a local variable. `waitForSubmission` calls `vkWaitSemaphores` on `m_trackingSemaphore`, mapping `VK_TIMEOUT` to `SLANG_E_TIME_OUT` and reporting other errors the way `DeviceImpl::waitForFences` in `vk-device.cpp` does.
 
-Metal (`src/metal/metal-command.{h,cpp}`): start both counters at 0 and drop the initial `setSignaledValue`. `getCompletedSubmissionId` reads `m_trackingEvent->signaledValue()`. `waitForSubmission` registers a notification on `m_trackingEvent` for the ID with a listener created per call and waits on a dispatch semaphore with the timeout, the same pattern `waitOnHost` uses. This backend cannot be built on the Windows development machine; CI is its first test.
+Metal (`src/metal/metal-command.{h,cpp}`): start both counters at 0 and drop the initial `setSignaledValue`. `getCompletedSubmissionID` reads `m_trackingEvent->signaledValue()`. `waitForSubmission` registers a notification on `m_trackingEvent` for the ID with a listener created per call and waits on a dispatch semaphore with the timeout, the same pattern `waitOnHost` uses. This backend cannot be built on the Windows development machine; CI is its first test.
 
-CUDA (`src/cuda/cuda-command.{h,cpp}`): assign a single ID per `submit` call, after all its command buffers were handed to CUDA, and also for submits without command buffers and for submits made while the stream is being captured into a CUDA graph (those get an ID but no event and no in-flight tracking, as nothing runs at submit time). Before a submit that goes to a stream other than the queue's own `m_stream`, if there are event-less submissions outstanding on `m_stream`, record an event on `m_stream` for them first; this is the fix for the multi-stream discovery above. Completed events go to a pool instead of being destroyed, so that a thread can block on an event handle without holding the queue mutex. All tracking state is changed under `m_mutex`. `getCompletedSubmissionId` enters the CUDA context, takes the mutex, polls events, falls back to `cuStreamQuery(m_stream)` when no events are outstanding, and if work is still outstanding and no event covers the last submitted ID, records one at the end of `m_stream`. `waitForSubmission` does the same and then, while the ID is not finished, synchronises on the oldest outstanding event outside the lock (infinite timeout) or polls with a short sleep (finite timeout).
+CUDA (`src/cuda/cuda-command.{h,cpp}`): assign a single ID per `submit` call, after all its command buffers were handed to CUDA, and also for submits without command buffers and for submits made while the stream is being captured into a CUDA graph (those get an ID but no event and no in-flight tracking, as nothing runs at submit time). Before a submit that goes to a stream other than the queue's own `m_stream`, if there are event-less submissions outstanding on `m_stream`, record an event on `m_stream` for them first; this is the fix for the multi-stream discovery above. Completed events go to a pool instead of being destroyed, so that a thread can block on an event handle without holding the queue mutex. All tracking state is changed under `m_mutex`. `getCompletedSubmissionID` enters the CUDA context, takes the mutex, polls events, falls back to `cuStreamQuery(m_stream)` when no events are outstanding, and if work is still outstanding and no event covers the last submitted ID, records one at the end of `m_stream`. `waitForSubmission` does the same and then, while the ID is not finished, synchronises on the oldest outstanding event outside the lock (infinite timeout) or polls with a short sleep (finite timeout).
 
-WebGPU (`src/wgpu/wgpu-command.{h,cpp}`): add submitted and finished counters and a mutex-protected list of markers. A marker is a `wgpuQueueOnSubmittedWorkDone` future tagged with the last submitted ID at the time it was requested; its callback sets a flag. `getCompletedSubmissionId` creates a marker if work is outstanding and none covers the last submitted ID, lets WebGPU process events, and advances the finished counter over completed markers in order. `waitForSubmission` waits on the covering marker's future with the timeout.
+WebGPU (`src/wgpu/wgpu-command.{h,cpp}`): add submitted and finished counters and a mutex-protected list of markers. A marker is a `wgpuQueueOnSubmittedWorkDone` future tagged with the last submitted ID at the time it was requested; its callback sets a flag. `getCompletedSubmissionID` creates a marker if work is outstanding and none covers the last submitted ID, lets WebGPU process events, and advances the finished counter over completed markers in order. `waitForSubmission` waits on the covering marker's future with the timeout.
 
 CPU (`src/cpu/cpu-command.{h,cpp}`): work runs inside `submit`, so the completed ID equals the last submitted ID and waiting returns immediately.
 
@@ -134,7 +137,7 @@ Tests: add `external/slang-rhi/tests/test-submission-id.cpp`, register it in `ex
 
 ### Milestone 2: SlangPy uses submission IDs
 
-In `src/sgl/device/device.cpp`, `Device::submit_command_buffers` passes a `uint64_t` to `m_rhi_graphics_queue->submit` and returns it; the global fence is no longer added to the signal list. `Device::is_submit_finished` calls `getCompletedSubmissionId` and `Device::wait_for_submit` calls `waitForSubmission` with `rhi::kTimeoutInfinite`. Rename `m_global_fence` and `m_cuda_semaphore` to `m_device_to_cuda_fence` and `m_device_to_cuda_semaphore` in `device.h` and `device.cpp`, create them only inside the `enable_cuda_interop` branch, and keep `sync_to_device` and `sync_to_cuda` otherwise as they are. Update the doc comments of `is_submit_finished` and `wait_for_submit` in `device.h`, regenerate nothing by hand in `src/slangpy_ext/py_doc.h` unless the build requires it.
+In `src/sgl/device/device.cpp`, `Device::submit_command_buffers` passes a `uint64_t` to `m_rhi_graphics_queue->submit` and returns it; the global fence is no longer added to the signal list. `Device::is_submit_finished` calls `getCompletedSubmissionID` and `Device::wait_for_submit` calls `waitForSubmission` with `rhi::kTimeoutInfinite`. Rename `m_global_fence` and `m_cuda_semaphore` to `m_device_to_cuda_fence` and `m_device_to_cuda_semaphore` in `device.h` and `device.cpp`, create them only inside the `enable_cuda_interop` branch, and keep `sync_to_device` and `sync_to_cuda` otherwise as they are. Update the doc comments of `is_submit_finished` and `wait_for_submit` in `device.h`, regenerate nothing by hand in `src/slangpy_ext/py_doc.h` unless the build requires it.
 
 In `slangpy/tests/device/test_device.py`, `test_cuda_interop_submit_ids` currently asserts the exact distance between two IDs; change it to assert ordering. Add a test that runs on all default device types: submit a clear, check the ID is positive and larger than the previous one, wait for it, and assert `is_submit_finished`. Add a changelog entry in `docs/changelog.rst`.
 
@@ -183,8 +186,8 @@ None yet.
 
 At the end of Milestone 1, `rhi::ICommandQueue` in `external/slang-rhi/include/slang-rhi.h` contains:
 
-    virtual SLANG_NO_THROW Result SLANG_MCALL submit(const SubmitDesc& desc, uint64_t* outSubmissionId = nullptr) = 0;
-    virtual SLANG_NO_THROW Result SLANG_MCALL getCompletedSubmissionId(uint64_t* outId) = 0;
+    virtual SLANG_NO_THROW Result SLANG_MCALL submit(const SubmitDesc& desc, uint64_t* outSubmissionID = nullptr) = 0;
+    virtual SLANG_NO_THROW Result SLANG_MCALL getCompletedSubmissionID(uint64_t* outId) = 0;
     virtual SLANG_NO_THROW Result SLANG_MCALL waitForSubmission(uint64_t id, uint64_t timeout) = 0;
 
 At the end of Milestone 2, `sgl::Device` keeps its public signatures `uint64_t submit_command_buffers(...)`, `bool is_submit_finished(uint64_t id)` and `void wait_for_submit(uint64_t id)`; only their implementation changes. At the end of Milestone 3, `rhi::Feature::Fence`, `rhi::Feature::SharedFence`, `sgl::Feature::fence` and `sgl::Feature::shared_fence` exist. No new third-party dependency is introduced.

@@ -789,6 +789,10 @@ public:
      * Submissions finish in order: a submission is only reported as finished once all earlier
      * submissions are finished as well. A finished submission may be reported with a delay,
      * but a submission is never reported as finished while it is still executing.
+     * Finished means that the submission is no longer executing, not that it succeeded.
+     *
+     * Like all other device methods, this must not be called concurrently with other use of the
+     * device. On some backends (D3D11, WebGPU) the check issues commands to the device.
      *
      * \param id Submission ID returned by \c submit_command_buffers or \c submit_command_buffer.
      * \return True if the submission is finished executing.

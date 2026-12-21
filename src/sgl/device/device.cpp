@@ -1262,7 +1262,7 @@ std::vector<ref<CommandBuffer>> Device::end_retain_command_buffers()
 bool Device::is_submit_finished(uint64_t id)
 {
     uint64_t completed_id = 0;
-    SLANG_RHI_CALL(m_rhi_graphics_queue->getCompletedSubmissionId(&completed_id), this);
+    SLANG_RHI_CALL(m_rhi_graphics_queue->getCompletedSubmissionID(&completed_id), this);
     return id <= completed_id;
 }
 
